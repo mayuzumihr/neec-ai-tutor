@@ -1,0 +1,39 @@
+# 既存 SSO プロジェクトの src/main/resources/application.yml に統合する設定例
+server:
+  port: ${PORT:8080}
+  # web（Next.js）経由のプロキシで受けるため、X-Forwarded-* を信頼して
+  # OAuth のリダイレクト URI をブラウザから見えるホストで組み立てる
+  forward-headers-strategy: framework
+  servlet:
+    session:
+      cookie:
+        same-site: lax
+        secure: ${COOKIE_SECURE:false}
+
+spring:
+  application:
+    name: core-api
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:tutor}
+    username: ${DB_USER:tutor}
+    password: ${DB_PASSWORD:tutor}
+  flyway:
+    enabled: true
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  security:
+    oauth2:
+      client:
+        registration:
+          google:
+            client-id: ${GOOGLE_OAUTH_CLIENT_ID}
+            client-secret: ${GOOGLE_OAUTH_CLIENT_SECRET}
+            scope: openid, profile, email
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

@@ -1,0 +1,4 @@
+# terraform.tfvars にコピーして値を入れる（terraform.tfvars は .gitignore 済み）
+project_id  = "your-project-id"
+region      = "asia-northeast1"
+github_repo = "your-github-account/ai-tutor"

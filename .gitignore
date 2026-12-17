@@ -1,0 +1,26 @@
+# Terraform
+infra/terraform/.terraform/
+infra/terraform/*.tfstate*
+infra/terraform/terraform.tfvars
+
+# Java
+apps/core-api/target/
+
+# Node
+apps/web/node_modules/
+apps/web/.next/
+
+# Python
+__pycache__/
+.venv/
+
+# env / secrets
+.env
+.env.*
+!.env.example
+*.pem
+*-key.json
+
+# OS / editor
+.DS_Store
+.idea/

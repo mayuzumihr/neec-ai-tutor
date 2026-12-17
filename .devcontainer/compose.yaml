@@ -1,0 +1,38 @@
+services:
+  dev:
+    image: mcr.microsoft.com/devcontainers/base:ubuntu
+    command: sleep infinity
+    volumes:
+      - ..:/workspaces/neec-ai-tutor:cached
+      # gcloud の認証情報（ADC 含む）をコンテナ再作成後も保持する
+      - gcloud-config:/home/vscode/.config/gcloud
+      # Maven / npm のキャッシュ
+      - m2-cache:/home/vscode/.m2
+      - npm-cache:/home/vscode/.npm
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: tutor
+      DB_USER: tutor
+      DB_PASSWORD: tutor
+    depends_on:
+      - db
+
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: tutor
+      POSTGRES_USER: tutor
+      POSTGRES_PASSWORD: tutor
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "5432:5432"
+
+volumes:
+  gcloud-config:
+  m2-cache:
+  npm-cache:
+  pgdata:
