@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # gcloud 設定ディレクトリの所有者をそろえる（named volume 対策）
-sudo chown -R vscode:vscode /home/vscode/.config/gcloud /home/vscode/.m2 /home/vscode/.npm || true
+sudo chown -R vscode:vscode /home/vscode/.config/gcloud /home/vscode/.m2 /home/vscode/.npm /home/vscode/.claude || true
 
 # Claude Code（ネイティブ版）をコンテナ内に入れる場合はコメントを外す
 curl -fsSL https://claude.ai/install.sh | bash

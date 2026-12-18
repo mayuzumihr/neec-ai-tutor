@@ -11,6 +11,7 @@ services:
       # Maven / npm のキャッシュ
       - m2-cache:/home/vscode/.m2
       - npm-cache:/home/vscode/.npm
+      - claude-config:/home/vscode/.claude
     environment:
       DB_HOST: db
       DB_PORT: "5432"
@@ -38,3 +39,4 @@ volumes:
   m2-cache:
   npm-cache:
   pgdata:
+  claude-config:
