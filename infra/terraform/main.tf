@@ -55,6 +55,7 @@ resource "google_project_iam_member" "deployer" {
   for_each = toset([
     "roles/run.admin",
     "roles/artifactregistry.writer",
+    "roles/compute.networkUser",
   ])
   project = var.project_id
   role    = each.value
@@ -107,3 +108,17 @@ resource "google_secret_manager_secret" "oauth" {
     auto {}
   }
 }
+
+# --- DB パスワード（gcloud で作成済みのものを取り込む。値は Terraform で扱わない） ---
+resource "google_secret_manager_secret" "db_password" {
+  secret_id = "db-password"
+  replication {
+    auto {}
+  }
+}
+
+import {
+  to = google_secret_manager_secret.db_password
+  id = "projects/${var.project_id}/secrets/db-password"
+}
+
