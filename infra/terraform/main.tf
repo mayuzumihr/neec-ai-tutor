@@ -117,8 +117,8 @@ resource "google_secret_manager_secret" "db_password" {
   }
 }
 
-import {
-  to = google_secret_manager_secret.db_password
-  id = "projects/${var.project_id}/secrets/db-password"
-}
+#import {
+#  to = google_secret_manager_secret.db_password
+#  id = "projects/${var.project_id}/secrets/db-password"
+#}
 
