@@ -1,0 +1,107 @@
+# neec-ai-tutor
+
+LLM の先生役キャラクターと対話しながら技術を独学するサービス。学習者がアップロードした資料を元に、提示→座学→演習→確認の流れで学習を進め、AI が評価する。評価は「何を基準に、どの回答から、なぜその評価か」を必ず残す。
+
+開発者は 1 人（日本語で会話する）。説明・コミットメッセージ・コメントは日本語でよい。
+
+## 現在地
+
+- **フェーズ 0（基盤）完了**: Google ログイン → `app_user` へ登録 → `/api/me` 表示が、ローカルと Cloud Run の両方で動作
+- **次はフェーズ 1（テキスト対話 MVP）**: 下記「ロードマップ」参照
+
+## 構成
+
+```
+ブラウザ ── web (Next.js 16, Cloud Run) ──rewrites で中継──> core-api (Spring Boot 4, Cloud Run)
+                                                                 │ Direct VPC egress
+                                                                 ▼
+                                                    VM tutor-db: PostgreSQL 16 + pgvector
+```
+
+- ブラウザは web とだけ通信する。`/api/*`・`/oauth2/*`・`/login/*`・`/logout` は Next.js の rewrites で core-api に中継し、同一オリジンでセッション Cookie を共有する
+- core-api が Spring Security の OAuth2 Login（Google OIDC）でログインを処理する。`server.forward-headers-strategy=framework` で X-Forwarded-* を信頼し、リダイレクト URI をブラウザから見えるホストで組み立てる
+- ユーザーはメールではなく Google の `sub` で識別する（`app_user.google_sub`）
+
+## リポジトリ構成
+
+```
+apps/core-api/   Spring Boot 4（Java 21, Maven）。パッケージ jp.neec.aitutor
+  src/main/java/jp/neec/aitutor/{api,security,user}/
+  src/main/resources/application.yml
+  src/main/resources/db/migration/   Flyway（V1__init.sql = pgvector 拡張 + app_user）
+apps/web/        Next.js 16（App Router, src/ 構成, output: standalone）
+infra/terraform/ GCP 基盤（AR / SA / WIF / Secret）。state は GCS
+scripts/         gcp-bootstrap.sh, db-vm-create.sh, vm-install-postgres.sh
+.devcontainer/   Dev Container（Ubuntu noble + Java/Node/Python/Terraform/gcloud/psql）+ db コンテナ
+.github/workflows/ deploy-core-api.yml, deploy-web.yml
+```
+
+## GCP
+
+| 項目 | 値 |
+|---|---|
+| プロジェクト | `neec-ai-tutor-proto-aa`（番号 962052237861） |
+| リージョン / ゾーン | `asia-northeast1` / `asia-northeast1-b` |
+| Cloud Run | `core-api`, `web`（`https://web-uvrxe63i2a-an.a.run.app`） |
+| DB | VM `tutor-db`（e2-small, 外部 IP なし, 内部 IP は予約アドレス `tutor-db-ip`）。DB/ユーザー `tutor` |
+| Secret Manager | `google-oauth-client-id`, `google-oauth-client-secret`, `db-password` |
+| SA | `core-api@`, `web-runtime@`, `github-deployer@`（WIF で GitHub Actions から利用） |
+| GitHub Variables | `WIF_PROVIDER`, `DEPLOYER_SA`, `CORE_API_SA`, `WEB_SA`, `AR_REPO`, `GCP_REGION`, `DB_HOST` |
+
+VM・Cloud NAT・ファイアウォールは gcloud スクリプトで作成（Terraform 管理外）。
+
+## ローカル開発
+
+Dev Container 内で、ターミナルを 2 つ使う。
+
+```bash
+# core-api（db コンテナの PostgreSQL を使う。DB_* は compose で設定済み）
+cd apps/core-api && set -a && source .env && set +a && ./mvnw spring-boot:run
+
+# web（http://localhost:3000）
+cd apps/web && npm run dev
+```
+
+- `apps/core-api/.env` に `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET`（gitignore 済み）
+- `apps/web/.env.local` に `CORE_API_URL=http://127.0.0.1:8080`（Node が localhost を ::1 に解決して中継に失敗するため）
+- VM の DB を見る: `gcloud compute start-iap-tunnel tutor-db 5432 --local-host-port=localhost:15432 --zone=asia-northeast1-b` → `psql -h localhost -p 15432 -U tutor -d tutor`（パスワードは `gcloud secrets versions access latest --secret=db-password`）
+
+## デプロイ
+
+- `gh workflow run deploy-core-api.yml` / `gh workflow run deploy-web.yml`（push トリガーは状況により有効化）
+- core-api: `--network default --subnet default --vpc-egress private-ranges-only` で VM に接続。Secret は `:latest` を起動時に読むので、Secret 更新後は `gcloud run services update core-api --region=asia-northeast1 --update-labels=refreshed=$(date +%s)` で新リビジョンを作る
+- web: **rewrites の中継先はビルド時に固定される**ため、ワークフローで core-api の URL を取得して `--build-arg CORE_API_URL` で渡している
+- ログ: `gcloud run services logs read core-api --region=asia-northeast1 --limit=50`
+
+## 守ること・ハマりどころ
+
+- **秘密情報をリポジトリに置かない。** OAuth の JSON やメモを置いて push 保護に止められた / 漏えいしてクライアントを作り直した経緯がある。`.env*`・`client_secret*` は gitignore 済み。値は `.env`（ローカル）と Secret Manager（クラウド）にだけ置く
+- OAuth クライアントを作り直したら、ID とシークレットを `.env` と Secret Manager の両方で更新し、core-api に新リビジョンを作る。リダイレクト URI は `localhost:3000`・`localhost:8080`・web の run.app URL（2 形式とも）を登録
+- Cloud Run の URL は 2 形式ある（`web-uvrxe63i2a-an.a.run.app` と `web-962052237861.asia-northeast1.run.app`）。アクセスした方のホストでリダイレクト URI が作られる
+- Dockerfile の RUN を複数行に分けるときは、行末の `\` を忘れない・途中に空行やコメントを入れない
+- ベースイメージは `:ubuntu` ではなく `:noble` に固定（26.04 では apt-key がなく、gcloud の feature が壊れた）
+- サービスアカウント ID は 6〜30 文字
+- 未ログインの `/api/**` は 401 を返す（リダイレクトしない）。ログアウトは CSRF 対応が必要なので未実装
+- Hibernate は `ddl-auto: validate`。スキーマ変更は必ず Flyway の新しいマイグレーション（V2__...）で行う
+- Hikari のプールは 5、Cloud Run の max-instances は 2（VM の DB 接続数を抑える）
+
+## ロードマップ
+
+1. **フェーズ 1: テキスト対話 MVP** ← 次
+   - ログアウト（Spring Security の CSRF を SPA 向けに設定）
+   - Spring AI で Vertex AI（Gemini）に接続。ローカルは ADC
+   - 先生役との対話を SSE でストリーミング表示、会話を DB に保存
+   - LLM ルーター（軽量 / 標準 / 高性能をモデル設定で切り替え）
+   - 雑談ガード（軽量モデルで発話を分類し、脱線が続けば学習へ戻す）
+   - `/evals` にプロンプトの回帰テストを置き始める
+2. フェーズ 2: RAG（資料アップロード → 解析 → チャンク → 埋め込み → pgvector、出典表示、単元構成の自動生成）
+3. フェーズ 3: 学習フローの状態機械（提示→座学→演習→確認）と評価（ルーブリックを先に確定 → 別モデルで採点 → 根拠の turn_id と理由を JSON で保存）
+4. フェーズ 4: キャラクター（スプライト＋口パク・まばたき）と音声（STT → LLM → TTS、口頭試問はリアルタイム型も検討）
+5. フェーズ 5: Web 検索、画像生成のキャッシュ共有、コスト最適化、Live2D/VRM
+6. フェーズ 6: 運用（コスト監視、利用上限、プロンプト A/B）
+
+## 未決事項
+
+- AI の評価を参考値にするか、正式な成績に使うか（正式なら人が確認・修正する画面が必要）
+- 音声・会話ログの保存期間と、学習者の同意の取り方
+- キャラクター画像・Live2D・TTS 音声の利用規約
