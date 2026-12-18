@@ -1,6 +1,8 @@
 services:
   dev:
-    image: mcr.microsoft.com/devcontainers/base:ubuntu
+    build:
+      context: .
+      dockerfile: Dockerfile
     command: sleep infinity
     volumes:
       - ..:/workspaces/neec-ai-tutor:cached

@@ -41,7 +41,7 @@ resource "google_project_iam_member" "core_api" {
 
 # --- web の実行用サービスアカウント（権限は最小限） ---
 resource "google_service_account" "web" {
-  account_id   = "web"
+  account_id   = "web-runtime"
   display_name = "web runtime"
 }
 

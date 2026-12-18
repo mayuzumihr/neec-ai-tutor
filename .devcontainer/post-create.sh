@@ -5,7 +5,7 @@ set -euo pipefail
 sudo chown -R vscode:vscode /home/vscode/.config/gcloud /home/vscode/.m2 /home/vscode/.npm || true
 
 # Claude Code（ネイティブ版）をコンテナ内に入れる場合はコメントを外す
-# curl -fsSL https://claude.ai/install.sh | bash
+curl -fsSL https://claude.ai/install.sh | bash
 
 echo "== versions =="
 java -version 2>&1 | head -1

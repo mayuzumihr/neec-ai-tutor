@@ -1,4 +1,3 @@
--- src/main/resources/db/migration/V1__init.sql に置く
 CREATE EXTENSION IF NOT EXISTS vector;
 
 CREATE TABLE app_user (

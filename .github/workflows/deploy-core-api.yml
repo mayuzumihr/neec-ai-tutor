@@ -1,9 +1,11 @@
 name: deploy-core-api
 
 on:
-  push:
-    branches: [main]
-    paths: ["apps/core-api/**", ".github/workflows/deploy-core-api.yml"]
+# 修正
+  workflow_dispatch:
+#  push:
+#    branches: [main]
+#    paths: ["apps/core-api/**", ".github/workflows/deploy-core-api.yml"]
   workflow_dispatch:
 
 permissions:

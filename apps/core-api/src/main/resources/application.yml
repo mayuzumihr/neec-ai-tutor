@@ -1,7 +1,6 @@
-# 既存 SSO プロジェクトの src/main/resources/application.yml に統合する設定例
 server:
   port: ${PORT:8080}
-  # web（Next.js）経由のプロキシで受けるため、X-Forwarded-* を信頼して
+  # web（Next.js）経由で受けるため X-Forwarded-* を信頼し、
   # OAuth のリダイレクト URI をブラウザから見えるホストで組み立てる
   forward-headers-strategy: framework
   servlet:
@@ -17,12 +16,14 @@ spring:
     url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:tutor}
     username: ${DB_USER:tutor}
     password: ${DB_PASSWORD:tutor}
+    hikari:
+      maximum-pool-size: 5   # Cloud Run のインスタンス数 × これ が DB の接続上限を超えないように
   flyway:
     enabled: true
   jpa:
     open-in-view: false
     hibernate:
-      ddl-auto: validate
+      ddl-auto: validate     # テーブルは Flyway で作る。Hibernate には作らせない
   security:
     oauth2:
       client:
