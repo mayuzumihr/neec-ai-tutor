@@ -92,6 +92,7 @@ cd apps/web && npm run dev
 - 対話 API は SSE（イベント `user` → `delta`×n → `done`、失敗時 `error`）。POST なので web は `EventSource` ではなく `src/lib/sse.ts` で fetch の本文を読む。返答が途中で切れても `INTERRUPTED` として保存する
 - 雑談ガード: 学習者の発話を LEARNING / CONSULTATION / CHITCHAT に分類して `conversation_turn.intent` に保存。CHITCHAT の連続数（LEARNING で 0 に戻る、CONSULTATION・未分類は数えない）が `tutor.guard.chitchat-threshold`（既定 3）の倍数になった返答だけ、学習へ戻す指示を足す（`learning_nudge`）。促す可能性がないときは分類を返答と並行して行い後から保存する（返答開始が約 1 秒遅れるのを避けるため）
 - 一度どこかに適用したマイグレーションは編集しない（Flyway の checksum 検証で起動失敗する）。ローカル DB は `psql -h db -U tutor -d tutor`（`DB_PASSWORD` は環境変数にある）。テストもこのローカル DB に書き込む
+- プロンプト・モデル・思考量を変えたら `/evals` を実行して前回と比べる（`RUN_EVALS=true ./mvnw test -Dtest=EvalsTests`、詳細は `evals/README.md`）。結果は `evals/results/`（gitignore 済み）
 - 実 LLM を呼ぶテストは `*LiveTests` で、`RUN_LLM_TESTS=true` のときだけ動く（課金されるため）
 - Hikari のプールは 5、Cloud Run の max-instances は 2（VM の DB 接続数を抑える）
 
@@ -103,7 +104,7 @@ cd apps/web && npm run dev
    - ~~先生役との対話を SSE でストリーミング表示、会話を DB に保存~~ 済（`POST /api/conversations/{id}/messages`、V2）
    - ~~LLM ルーター（軽量 / 標準 / 高性能をモデル設定で切り替え）~~ 済（`llm/LlmRouter`）。Spring AI の `ChatModel` 抽象に乗せ、プロバイダ（Gemini / Vertex AI Model Garden 経由の Claude 等）を差し替え可能にする
    - ~~雑談ガード（軽量モデルで発話を分類し、脱線が続けば学習へ戻す）~~ 済（`guard/`、V3）
-   - `/evals` にプロンプトの回帰テストを置き始める
+   - ~~`/evals` にプロンプトの回帰テストを置き始める~~ 済（`evals/README.md`）
 2. フェーズ 2: RAG（資料アップロード → 解析 → チャンク → 埋め込み → pgvector、出典表示、単元構成の自動生成）
 3. フェーズ 3: 学習フローの状態機械（提示→座学→演習→確認）と評価（ルーブリックを先に確定 → 別モデルで採点 → 根拠の turn_id と理由を JSON で保存）
    - 評価基準は全学習者で同一でなくてよい。ルーブリックは学習者・単元ごとに持ち、版管理して、評価結果には使用したルーブリックの版を記録する

@@ -19,7 +19,7 @@ import reactor.core.publisher.Flux;
 @Service
 public class TutorChatService {
 
-    static final String SYSTEM_PROMPT = """
+    public static final String SYSTEM_PROMPT = """
             あなたは技術を独学する学習者を支える先生です。
             - 日本語で、親しみやすく簡潔に話してください。
             - 学習者が自分で考えられるよう、答えをすぐに全部言わず、ヒントや問いかけを交えてください。

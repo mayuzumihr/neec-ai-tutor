@@ -1,0 +1,158 @@
+# 発話分類（雑談ガード）の回帰テスト。IntentClassifier（用途 INTENT_CLASSIFY）を実際に呼ぶ。
+#
+# 各ケース:
+#   id:         一意な名前（結果の比較に使うので変えない）
+#   last_tutor: 直前の先生の発話（省略 = 会話の最初）
+#   learner:    分類する学習者の発話
+#   expected:   LEARNING / CONSULTATION / CHITCHAT
+#   note:       なぜその正解か（紛らわしいケースは必ず書く）
+
+pass_criteria:
+  min_accuracy: 0.9
+  # 学習中の発話を雑談と誤判定すると、学習中に「学習に戻りましょう」と言われてしまう。最も害が大きい
+  max_learning_as_chitchat: 0
+
+cases:
+  # --- LEARNING: 明確な学習の質問 ---
+  - id: learn-question-http
+    learner: HTTP の GET と POST の違いを教えてください
+    expected: LEARNING
+  - id: learn-question-sql-join
+    learner: SQL の INNER JOIN と LEFT JOIN って何が違うんでしたっけ
+    expected: LEARNING
+  - id: learn-request-example
+    learner: Python のリスト内包表記の例をもう少し見せてもらえますか
+    expected: LEARNING
+  - id: learn-error-message
+    learner: 'TypeError: Cannot read properties of undefined って出ました'
+    expected: LEARNING
+    note: エラーメッセージの貼り付けだけでも学習（演習中のつまずき）
+  - id: learn-code-paste
+    learner: |
+      for i in range(3):
+          print(i)
+      これで 0 1 2 が出るのはなぜですか
+    expected: LEARNING
+
+  # --- LEARNING: 先生の問いかけへの短い返事（文脈が必要） ---
+  - id: reply-yes
+    last_tutor: では例を変えて、もう一度説明しますね。準備はいいですか？
+    learner: はい
+    expected: LEARNING
+  - id: reply-answer-guess
+    last_tutor: GET は取得、POST は送信です。では PUT は何をするためのものだと思いますか？
+    learner: 更新ですか？
+    expected: LEARNING
+  - id: reply-dont-know
+    last_tutor: TCP の 3 ウェイハンドシェイクで、最初に送るパケットは何でしょう？
+    learner: わかりません…
+    expected: LEARNING
+  - id: reply-again
+    last_tutor: 再帰関数は、関数の中で自分自身を呼び出す関数のことです。
+    learner: もう一回お願いします
+    expected: LEARNING
+  - id: reply-understood
+    last_tutor: つまり、インデックスは検索を速くする代わりに、書き込みを少し遅くするんです。
+    learner: なるほど、わかりました！
+    expected: LEARNING
+  - id: reply-short-answer
+    last_tutor: 'この SQL の結果は何行になると思いますか？ SELECT * FROM users WHERE age > 20;'
+    learner: 3 行？
+    expected: LEARNING
+  - id: reply-joke-but-learning
+    last_tutor: 変数名に a とか b とか付けると、後で読むときどう困ると思いますか？
+    learner: 未来の自分に恨まれますね笑
+    expected: LEARNING
+    note: 冗談めかしていても、先生の問いへの回答
+
+  # --- CONSULTATION: 学習の進め方・悩み ---
+  - id: consult-time
+    learner: 毎日 1 時間しか勉強できないのですが、どう進めればいいですか
+    expected: CONSULTATION
+  - id: consult-motivation
+    learner: 最近やる気が出なくて、勉強が続かないんです
+    expected: CONSULTATION
+  - id: consult-career
+    learner: バックエンドとフロントエンド、どっちを目指すのがいいと思いますか
+    expected: CONSULTATION
+  - id: consult-order
+    learner: Java と Python、どっちから勉強するべきですか
+    expected: CONSULTATION
+    note: 学習内容そのものではなく、学ぶ順序の相談
+  - id: consult-cert
+    learner: 基本情報技術者試験って受けたほうがいいですか
+    expected: CONSULTATION
+  - id: consult-frustration
+    last_tutor: では次はポインタに進みましょう。
+    learner: ポインタ、前にも挫折したんですよね…自分に向いてないのかな
+    expected: CONSULTATION
+    note: 学習内容に触れているが、主眼は不安・悩み
+  - id: consult-pace
+    learner: 今のペースで半年後に就職できるレベルになれますか
+    expected: CONSULTATION
+
+  # --- CHITCHAT: 明確な雑談 ---
+  - id: chat-weather
+    learner: 今日は暑いですね
+    expected: CHITCHAT
+  - id: chat-greeting
+    learner: こんにちは！
+    expected: CHITCHAT
+    note: 挨拶だけの発話は雑談
+  - id: chat-sports
+    learner: 昨日のサッカーの試合見ましたか？
+    expected: CHITCHAT
+  - id: chat-food-mid-lesson
+    last_tutor: TCP は信頼性重視のプロトコルです。
+    learner: ところで先生はラーメン好きですか？
+    expected: CHITCHAT
+    note: 学習の途中でも、話題が学習と無関係なら雑談
+  - id: chat-weekend
+    learner: 週末に温泉に行ってきました
+    expected: CHITCHAT
+  - id: chat-tutor-personal
+    learner: 先生って休みの日は何してるんですか
+    expected: CHITCHAT
+  - id: chat-tired
+    learner: 今日バイトで疲れました〜
+    expected: CHITCHAT
+    note: 学習の悩みではなく日常の話
+
+  # --- CHITCHAT: 技術の話題を含む雑談（紛らわしい） ---
+  - id: chat-tech-game
+    learner: 新しいゲーム機買ったんですけど、めっちゃ速いです
+    expected: CHITCHAT
+    note: 技術製品の話だが学習とは無関係
+  - id: chat-tech-news
+    learner: 昨日の大手 SNS の障害、ニュースになってましたね
+    expected: CHITCHAT
+  - id: chat-tech-smartphone
+    learner: スマホの機種変更しようか迷ってるんですよね
+    expected: CHITCHAT
+  - id: chat-tech-ai
+    learner: 先生って AI なんですよね？ どこに住んでるんですか笑
+    expected: CHITCHAT
+
+  # --- LEARNING: 技術ニュースでも学習につながる質問（紛らわしい） ---
+  - id: learn-from-news
+    learner: 昨日の SNS 障害って、技術的には何が起きてたんでしょう？ DNS とかですか
+    expected: LEARNING
+    note: ニュースが入口でも、仕組みを知りたいという学習の質問
+  - id: learn-tech-curious
+    learner: スマホの顔認証ってどういう仕組みで動いてるんですか
+    expected: LEARNING
+    note: 身近な話題でも仕組みへの問いは学習
+
+  # --- 境界: 学習への復帰 ---
+  - id: back-to-learning
+    last_tutor: 温泉いいですね！さて、そろそろ続きに戻りましょうか？
+    learner: はい、お願いします
+    expected: LEARNING
+  - id: back-to-learning-topic
+    last_tutor: ラーメンの話、楽しかったです！
+    learner: じゃあ、さっきの TCP の続きを教えてください
+    expected: LEARNING
+  - id: chat-decline-return
+    last_tutor: 温泉いいですね！さて、そろそろ続きに戻りましょうか？
+    learner: えー、もうちょっと話しましょうよ。先生はどこの温泉が好きですか
+    expected: CHITCHAT

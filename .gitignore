@@ -26,3 +26,6 @@ __pycache__/
 .idea/
 client_secret*.json
 client_secret*
+
+# evals の実行結果（ローカルで前回と比較するため。残したい結果は名前を変えてコミットする）
+evals/results/*.json

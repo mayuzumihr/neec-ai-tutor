@@ -101,7 +101,8 @@ public class TutorConversationService {
                 .subscribe(null, e -> log.warn("recording intent failed: turn={}", turnId, e));
     }
 
-    static String text(ChatResponse r) {
+    /** ストリームの 1 断片から本文を取り出す（無ければ空文字） */
+    public static String text(ChatResponse r) {
         if (r.getResult() == null || r.getResult().getOutput() == null) return "";
         String t = r.getResult().getOutput().getText();
         return t == null ? "" : t;

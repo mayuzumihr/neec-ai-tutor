@@ -19,7 +19,7 @@ public class IntentClassifier {
 
     private static final Logger log = LoggerFactory.getLogger(IntentClassifier.class);
 
-    static final String SYSTEM_PROMPT = """
+    public static final String SYSTEM_PROMPT = """
             あなたは技術学習サービスの発話分類器です。学習者の最新の発話を、次のどれか 1 つに分類してください。
 
             - LEARNING: 学習内容に関する質問・回答・説明の依頼・演習、先生の問いかけへの返答
