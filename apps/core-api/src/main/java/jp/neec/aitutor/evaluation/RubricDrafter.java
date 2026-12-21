@@ -32,7 +32,7 @@ public class RubricDrafter {
             objectiveIndex には、与えた学習目標の番号（0 始まり）をそのまま入れてください。
             """;
 
-    static final List<String> GENERIC = List.of(
+    public static final List<String> GENERIC = List.of(
             "目標に関する理解が回答から見られない",
             "部分的な理解にとどまる、または重要な誤りがある",
             "おおむね達成しているが、細部に誤りや不足がある",
