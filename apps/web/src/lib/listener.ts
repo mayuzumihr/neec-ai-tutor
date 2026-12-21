@@ -12,6 +12,7 @@ const ONSET_SEC_WHILE_SPEAKING = 0.3;
 const END_SILENCE_SEC = 0.9; // これだけ静かなら話し終わり
 const MIN_SPEECH_SEC = 0.4; // これより短い音（咳・物音）は捨てる
 const MAX_SPEECH_SEC = 60;
+const RESUME_HOLD_SEC = 0.7; // 止めていた状態から聞き始めた直後は、先生の声の残響を拾わないよう無視する
 
 const WORKLET = `
 class Tap extends AudioWorkletProcessor {
@@ -44,6 +45,7 @@ export class VoiceActivityListener {
   private loud = 0;
   private quiet = 0;
   private speechSec = 0;
+  private hold = 0;
 
   async start() {
     this.stream = await navigator.mediaDevices.getUserMedia({
@@ -63,8 +65,13 @@ export class VoiceActivityListener {
 
   setMode(mode: ListenMode) {
     if (mode === this.mode) return;
+    // 割り込みで話している途中なら、そのまま聞き続ける
+    if (mode === "listening" && !this.inSpeech) this.hold = RESUME_HOLD_SEC;
     this.mode = mode;
-    if (mode === "paused") this.reset();
+    if (mode === "paused") {
+      this.reset();
+      this.preroll = []; // 止める前の音（先生の声など）を次の発話に混ぜない
+    }
   }
 
   stop() {
@@ -93,6 +100,10 @@ export class VoiceActivityListener {
     const rms = Math.sqrt(sum / data.length);
     this.onLevel(Math.min(1, rms * 8));
     if (this.mode === "paused") return;
+    if (this.hold > 0) {
+      this.hold -= sec;
+      return;
+    }
 
     const speaking = this.mode === "speaking";
     const threshold = speaking ? Math.max(0.04, this.noise * 5) : Math.max(0.015, this.noise * 3);

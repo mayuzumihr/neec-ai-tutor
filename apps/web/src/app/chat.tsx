@@ -105,6 +105,15 @@ export default function Chat() {
   // 先生の読み上げ中に話し始めたら読み上げを止める（割り込み）
   const listenerRef = useRef<VoiceActivityListener | null>(null);
   const [convOn, setConvOn] = useState(false);
+  // 先生の読み上げ中の割り込み。スピーカーだと先生の声を拾って読み上げが途中で止まる（実測）ので、既定はオフ（イヤホン向け）
+  const [bargeIn, setBargeIn] = useState(false);
+  function toggleBargeIn() {
+    setBargeIn((on) => {
+      localStorage.setItem("tutor.bargeIn", on ? "off" : "on");
+      return !on;
+    });
+  }
+
   const [convPhase, setConvPhase] = useState<"listening" | "hearing" | "transcribing">("listening");
   const [micLevel, setMicLevel] = useState(0);
   const pendingRef = useRef<string | null>(null);
@@ -117,6 +126,7 @@ export default function Chat() {
       return;
     }
     setError(null);
+    setBargeIn(localStorage.getItem("tutor.bargeIn") === "on");
     // 会話モードは読み上げが前提
     if (!ttsOn) toggleTts();
     else speaker().unlock();
@@ -188,12 +198,18 @@ export default function Chat() {
       end: onUtterance,
     };
   });
-  // 先生の返答の生成中（読み上げ前）と書き起こし中は聞かない。読み上げ中は割り込みだけ拾う
+  // 返答の生成中・書き起こし中・読み上げ直後は聞かない。読み上げ中は割り込みを許すときだけ聞く（判定は厳しめ）
   useEffect(() => {
     listenerRef.current?.setMode(
-      convPhase === "transcribing" || (sending && !speaking) ? "paused" : speaking ? "speaking" : "listening",
+      convPhase === "transcribing" || (sending && !speaking)
+        ? "paused"
+        : speaking
+          ? bargeIn
+            ? "speaking"
+            : "paused"
+          : "listening",
     );
-  }, [convPhase, sending, speaking]);
+  }, [convPhase, sending, speaking, bargeIn, convOn]);
   useEffect(() => {
     if (sending || !pendingRef.current) return;
     const text = pendingRef.current;
@@ -209,7 +225,9 @@ export default function Chat() {
       : convPhase === "transcribing"
         ? "聞き取っています…"
         : speaking
-          ? "話しています（話しかけると止まります）"
+          ? bargeIn
+            ? "話しています（話しかけると止まります）"
+            : "話しています（話し終わったら聞きます）"
           : sending
             ? "考えています…"
             : "どうぞ話してください";
@@ -577,6 +595,17 @@ export default function Chat() {
           >
             {convOn ? "🗣 会話中（終了）" : "🗣 会話モード"}
           </button>
+          {convOn && (
+            <label
+              className="flex shrink-0 items-center gap-1 text-xs text-gray-600"
+              title="先生が話している途中でも、話しかけると止めて聞きます。スピーカーだと先生の声を拾ってしまうので、イヤホンで使ってください"
+            >
+              <input type="checkbox" checked={bargeIn} onChange={toggleBargeIn} />
+              割り込み可
+              <br />
+              （イヤホン）
+            </label>
+          )}
           <button
             type="button"
             onClick={() => (mic === "recording" ? stopRecording() : startRecording())}
