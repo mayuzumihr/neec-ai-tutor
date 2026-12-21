@@ -2,13 +2,22 @@
 import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { readSse } from "@/lib/sse";
+import Materials from "./materials";
 
 type Conversation = { id: number; title: string | null; updatedAt: string };
+/** 返答が参照した資料の箇所。rank は返答中の [1] [2] の番号 */
+type Source = {
+  rank: number;
+  materialId: number | null;
+  filename: string;
+  pageNumber: number | null;
+};
 type Turn = {
   id: number | null; // 送信中・生成中は null
   role: "USER" | "ASSISTANT";
   content: string;
   status: "COMPLETED" | "INTERRUPTED" | "STREAMING";
+  sources?: Source[];
 };
 
 export default function Chat() {
@@ -85,7 +94,13 @@ export default function Chat() {
       for await (const ev of readSse(res)) {
         const data = JSON.parse(ev.data);
         if (ev.event === "user") {
-          setTurns((ts) => ts.map((t, i) => (i === ts.length - 2 ? { ...t, id: data.turnId } : t)));
+          setTurns((ts) =>
+            ts.map((t, i) =>
+              i === ts.length - 2 ? { ...t, id: data.turnId } : t,
+            ),
+          );
+        } else if (ev.event === "sources") {
+          updateLast((t) => ({ ...t, sources: data.sources }));
         } else if (ev.event === "delta") {
           updateLast((t) => ({ ...t, content: t.content + data.text }));
         } else if (ev.event === "done") {
@@ -97,7 +112,9 @@ export default function Chat() {
       }
       if (!finished) throw new Error("返答が途中で途切れました");
     } catch (e) {
-      updateLast((t) => (t.role === "ASSISTANT" ? { ...t, status: "INTERRUPTED" } : t));
+      updateLast((t) =>
+        t.role === "ASSISTANT" ? { ...t, status: "INTERRUPTED" } : t,
+      );
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setSending(false);
@@ -107,44 +124,69 @@ export default function Chat() {
 
   return (
     <div className="flex h-[calc(100vh-56px)] min-h-0">
-      <aside className="w-64 shrink-0 overflow-y-auto border-r border-gray-200 p-3">
-        <button
-          onClick={newConversation}
-          className="mb-3 w-full rounded-md border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50"
-        >
-          ＋ 新しい会話
-        </button>
-        <ul className="space-y-1">
-          {conversations.map((c) => (
-            <li key={c.id}>
-              <button
-                onClick={() => openConversation(c.id)}
-                className={`w-full truncate rounded-md px-3 py-2 text-left text-sm hover:bg-gray-100 ${
-                  c.id === currentId ? "bg-gray-100 font-medium" : ""
-                }`}
-              >
-                {c.title ?? "（無題）"}
-              </button>
-            </li>
-          ))}
-        </ul>
+      <aside className="flex w-64 shrink-0 flex-col gap-4 overflow-y-auto border-r border-gray-200 p-3">
+        <Materials />
+        <div>
+          <h2 className="mb-2 text-xs font-semibold text-gray-500">会話</h2>
+          <button
+            onClick={newConversation}
+            className="mb-3 w-full rounded-md border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50"
+          >
+            ＋ 新しい会話
+          </button>
+          <ul className="space-y-1">
+            {conversations.map((c) => (
+              <li key={c.id}>
+                <button
+                  onClick={() => openConversation(c.id)}
+                  className={`w-full truncate rounded-md px-3 py-2 text-left text-sm hover:bg-gray-100 ${
+                    c.id === currentId ? "bg-gray-100 font-medium" : ""
+                  }`}
+                >
+                  {c.title ?? "（無題）"}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
       </aside>
 
       <section className="flex min-w-0 flex-1 flex-col">
         <div className="flex-1 space-y-4 overflow-y-auto p-6">
           {turns.length === 0 && (
-            <p className="text-gray-500">先生に、学びたいことや分からないことを話しかけてみましょう。</p>
+            <p className="text-gray-500">
+              先生に、学びたいことや分からないことを話しかけてみましょう。
+            </p>
           )}
           {turns.map((t, i) => (
-            <div key={t.id ?? `pending-${i}`} className={t.role === "USER" ? "flex justify-end" : "flex"}>
+            <div
+              key={t.id ?? `pending-${i}`}
+              className={t.role === "USER" ? "flex justify-end" : "flex"}
+            >
               <div
                 className={`max-w-[75%] whitespace-pre-wrap rounded-2xl px-4 py-2 ${
-                  t.role === "USER" ? "bg-blue-600 text-white" : "bg-gray-100 text-gray-900"
+                  t.role === "USER"
+                    ? "bg-blue-600 text-white"
+                    : "bg-gray-100 text-gray-900"
                 }`}
               >
                 {t.content || (t.status === "STREAMING" ? "…" : "")}
+                {t.sources && t.sources.length > 0 && (
+                  <span className="mt-2 block border-t border-gray-200 pt-1 text-xs text-gray-500">
+                    出典:{" "}
+                    {t.sources.map((s) => (
+                      <span key={s.rank} className="mr-2">
+                        [{s.rank}] {s.filename}
+                        {s.pageNumber ? ` p.${s.pageNumber}` : ""}
+                        {s.materialId === null ? "（削除済み）" : ""}
+                      </span>
+                    ))}
+                  </span>
+                )}
                 {t.status === "INTERRUPTED" && (
-                  <span className="mt-1 block text-xs text-red-600">（返答が途中で止まりました）</span>
+                  <span className="mt-1 block text-xs text-red-600">
+                    （返答が途中で止まりました）
+                  </span>
                 )}
               </div>
             </div>
@@ -166,7 +208,11 @@ export default function Chat() {
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               // Enter で送信、Shift+Enter で改行（IME 変換中の Enter は送信しない）
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing
+              ) {
                 e.preventDefault();
                 send();
               }

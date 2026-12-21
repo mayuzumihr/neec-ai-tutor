@@ -18,3 +18,7 @@ output "WEB_SA" {
 output "AR_REPO" {
   value = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.app.repository_id}"
 }
+
+output "MATERIAL_BUCKET" {
+  value = google_storage_bucket.materials.name
+}

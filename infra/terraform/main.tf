@@ -122,3 +122,23 @@ resource "google_secret_manager_secret" "db_password" {
 #  id = "projects/${var.project_id}/secrets/db-password"
 #}
 
+
+# --- 学習者がアップロードした資料の原本（RAG） ---
+# 個人の学習資料なので、公開アクセスは防止し、core-api SA だけが読み書きする
+resource "google_storage_bucket" "materials" {
+  name                        = "${var.project_id}-materials"
+  location                    = var.region
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+
+  # 誤って消した資料を 7 日間は戻せるようにする
+  soft_delete_policy {
+    retention_duration_seconds = 604800
+  }
+}
+
+resource "google_storage_bucket_iam_member" "core_api_materials" {
+  bucket = google_storage_bucket.materials.name
+  role   = "roles/storage.objectAdmin"
+  member = "serviceAccount:${google_service_account.core_api.email}"
+}

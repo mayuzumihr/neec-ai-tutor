@@ -39,6 +39,12 @@ public class ChunkRepository {
         jdbc.update("DELETE FROM material_chunk WHERE material_id = ?", materialId);
     }
 
+    /** 検索できる資料があるか（無ければ埋め込みの呼び出しを省く） */
+    public boolean hasReadyMaterial(long userId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM material WHERE user_id = ? AND status = 'READY')", Boolean.class, userId));
+    }
+
     /** 学習者の READY な資料から、クエリに近いチャンクを上位 limit 件（score はコサイン類似度） */
     public List<Hit> search(long userId, float[] query, int limit) {
         String v = toVectorLiteral(query);

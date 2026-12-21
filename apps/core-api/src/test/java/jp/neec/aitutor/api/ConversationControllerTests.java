@@ -21,6 +21,8 @@ import java.util.UUID;
 import jp.neec.aitutor.conversation.ConversationTurn;
 import jp.neec.aitutor.conversation.ConversationTurnRepository;
 import jp.neec.aitutor.guard.IntentClassifier;
+import jp.neec.aitutor.material.ChunkRepository;
+import jp.neec.aitutor.material.MaterialRetriever;
 import jp.neec.aitutor.tutor.TutorChatService;
 import jp.neec.aitutor.user.AppUserService;
 import org.junit.jupiter.api.BeforeEach;
@@ -60,6 +62,9 @@ class ConversationControllerTests {
 
     @MockitoBean
     IntentClassifier classifier;
+
+    @MockitoBean
+    MaterialRetriever retriever;
 
     OidcLoginRequestPostProcessor alice;
     OidcLoginRequestPostProcessor bob;
@@ -106,7 +111,7 @@ class ConversationControllerTests {
 
     @Test
     void streamsReplyAndSavesBothTurns() throws Exception {
-        when(tutor.stream(anyList(), any(), anyBoolean())).thenReturn(Flux.just(chunk("こんにちは"), chunk("、"), lastChunk("どうぞ")));
+        when(tutor.stream(anyList(), any(), anyBoolean(), anyList())).thenReturn(Flux.just(chunk("こんにちは"), chunk("、"), lastChunk("どうぞ")));
         long id = createConversation(alice);
 
         String sse = send(alice, id, "GET と POST の違いは？");
@@ -132,22 +137,22 @@ class ConversationControllerTests {
     @SuppressWarnings("unchecked")
     @Test
     void passesPreviousTurnsAsHistory() throws Exception {
-        when(tutor.stream(anyList(), any(), anyBoolean())).thenReturn(Flux.just(lastChunk("1 回目の返答")));
+        when(tutor.stream(anyList(), any(), anyBoolean(), anyList())).thenReturn(Flux.just(lastChunk("1 回目の返答")));
         long id = createConversation(alice);
         send(alice, id, "1 回目");
 
-        when(tutor.stream(anyList(), eq("2 回目"), anyBoolean())).thenReturn(Flux.just(lastChunk("2 回目の返答")));
+        when(tutor.stream(anyList(), eq("2 回目"), anyBoolean(), anyList())).thenReturn(Flux.just(lastChunk("2 回目の返答")));
         send(alice, id, "2 回目");
 
         ArgumentCaptor<List<ConversationTurn>> history = ArgumentCaptor.forClass(List.class);
-        verify(tutor).stream(history.capture(), eq("2 回目"), eq(false));
+        verify(tutor).stream(history.capture(), eq("2 回目"), eq(false), anyList());
         assertThat(history.getValue()).extracting(ConversationTurn::getContent)
                 .containsExactly("1 回目", "1 回目の返答");
     }
 
     @Test
     void llmFailureSendsErrorEventAndKeepsPartialReply() throws Exception {
-        when(tutor.stream(anyList(), any(), anyBoolean()))
+        when(tutor.stream(anyList(), any(), anyBoolean(), anyList()))
                 .thenReturn(Flux.concat(Flux.just(chunk("途中まで")), Flux.error(new RuntimeException("boom"))));
         long id = createConversation(alice);
 
@@ -181,7 +186,7 @@ class ConversationControllerTests {
     @Test
     void savesIntentAndNudgesOnThirdConsecutiveChitchat() throws Exception {
         when(classifier.classify(anyList(), any())).thenReturn(ConversationTurn.Intent.CHITCHAT);
-        when(tutor.stream(anyList(), any(), anyBoolean())).thenReturn(Flux.just(lastChunk("返答")));
+        when(tutor.stream(anyList(), any(), anyBoolean(), anyList())).thenReturn(Flux.just(lastChunk("返答")));
         long id = createConversation(alice);
 
         send(alice, id, "雑談1");
@@ -189,9 +194,9 @@ class ConversationControllerTests {
         send(alice, id, "雑談2");
         awaitIntentsClassified(id, 2);
         send(alice, id, "雑談3");        // 3 回目は分類を待ってから促す
-        verify(tutor).stream(anyList(), eq("雑談1"), eq(false));
-        verify(tutor).stream(anyList(), eq("雑談2"), eq(false));
-        verify(tutor).stream(anyList(), eq("雑談3"), eq(true));
+        verify(tutor).stream(anyList(), eq("雑談1"), eq(false), anyList());
+        verify(tutor).stream(anyList(), eq("雑談2"), eq(false), anyList());
+        verify(tutor).stream(anyList(), eq("雑談3"), eq(true), anyList());
 
         List<ConversationTurn> saved = turns.findByConversationIdOrderByIdAsc(id);
         assertThat(saved).filteredOn(t -> t.getRole() == ConversationTurn.Role.USER)
@@ -217,7 +222,7 @@ class ConversationControllerTests {
     @Test
     void classifierFailureDoesNotBlockConversation() throws Exception {
         when(classifier.classify(anyList(), any())).thenReturn(null);
-        when(tutor.stream(anyList(), any(), anyBoolean())).thenReturn(Flux.just(lastChunk("返答")));
+        when(tutor.stream(anyList(), any(), anyBoolean(), anyList())).thenReturn(Flux.just(lastChunk("返答")));
         long id = createConversation(alice);
 
         String sse = send(alice, id, "質問");
@@ -233,5 +238,31 @@ class ConversationControllerTests {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"hi\"}"))
                 .andExpect(status().isNotFound());
         org.mockito.Mockito.verifyNoInteractions(classifier);
+    }
+
+    @Test
+    void sendsSourcesBeforeReplyAndSavesThemWithTheTurn() throws Exception {
+        var hits = List.of(
+                new ChunkRepository.Hit(0L, 0L, "network.pdf", 2, "UDP はコネクションレスのプロトコルです。", 0.82),
+                new ChunkRepository.Hit(0L, 0L, "notes.md", null, "TCP は信頼性重視です。", 0.71));
+        when(retriever.retrieve(any(), anyList(), any())).thenReturn(hits);
+        when(tutor.stream(anyList(), any(), anyBoolean(), anyList()))
+                .thenReturn(Flux.just(lastChunk("UDP はコネクションレスです [1]。")));
+        long id = createConversation(alice);
+
+        // 出典の chunk / material の ID 0 は存在しない（＝返答中に資料が削除された状況）。それでも返答は保存される
+        String sse = send(alice, id, "UDP って何ですか");
+
+        assertThat(sse).contains("event:done");
+        assertThat(sse.indexOf("event:sources")).isGreaterThan(sse.indexOf("event:user"))
+                .isLessThan(sse.indexOf("event:delta"));
+        assertThat(sse).contains("\"filename\":\"network.pdf\"", "\"pageNumber\":2", "\"rank\":2");
+        verify(tutor).stream(anyList(), eq("UDP って何ですか"), eq(false), eq(hits));
+        mvc.perform(get("/api/conversations/{id}/turns", id).with(alice))
+                .andExpect(jsonPath("$[0].sources").isEmpty())
+                .andExpect(jsonPath("$[1].sources[0].rank").value(1))
+                .andExpect(jsonPath("$[1].sources[0].filename").value("network.pdf"))
+                .andExpect(jsonPath("$[1].sources[0].pageNumber").value(2))
+                .andExpect(jsonPath("$[1].sources[1].filename").value("notes.md"));
     }
 }

@@ -18,10 +18,13 @@ public class ConversationService {
 
     private final ConversationRepository conversations;
     private final ConversationTurnRepository turns;
+    private final TurnSourceRepository sources;
 
-    public ConversationService(ConversationRepository conversations, ConversationTurnRepository turns) {
+    public ConversationService(ConversationRepository conversations, ConversationTurnRepository turns,
+                               TurnSourceRepository sources) {
         this.conversations = conversations;
         this.turns = turns;
+        this.sources = sources;
     }
 
     @Transactional
@@ -66,13 +69,23 @@ public class ConversationService {
         turns.findById(turnId).ifPresent(t -> t.classifyAs(intent));
     }
 
+    /** 先生の返答と、その返答が参照した資料の箇所（出典）を保存する */
     @Transactional
     public ConversationTurn appendAssistantTurn(Long conversationId, String content, ConversationTurn.Status status,
                                                 boolean learningNudge, String model, Integer inputTokens,
-                                                Integer outputTokens) {
+                                                Integer outputTokens, List<TurnSource> turnSources) {
         conversations.findById(conversationId).ifPresent(c -> c.touch(null));
-        return turns.save(ConversationTurn.assistant(conversationId, content, status, learningNudge, model,
-                inputTokens, outputTokens));
+        ConversationTurn saved = turns.save(ConversationTurn.assistant(conversationId, content, status, learningNudge,
+                model, inputTokens, outputTokens));
+        turns.flush();
+        sources.insertAll(saved.getId(), turnSources);
+        return saved;
+    }
+
+    /** 発話 ID → 出典 */
+    @Transactional(readOnly = true)
+    public java.util.Map<Long, List<TurnSource>> sourcesOf(java.util.Collection<Long> turnIds) {
+        return sources.findByTurnIds(turnIds);
     }
 
     private Conversation requireOwned(Long conversationId, Long userId) {

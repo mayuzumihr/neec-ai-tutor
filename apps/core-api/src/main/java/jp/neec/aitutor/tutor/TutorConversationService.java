@@ -1,12 +1,16 @@
 package jp.neec.aitutor.tutor;
 
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import jp.neec.aitutor.conversation.ConversationService;
 import jp.neec.aitutor.conversation.ConversationTurn;
+import jp.neec.aitutor.conversation.TurnSource;
 import jp.neec.aitutor.guard.ChitchatGuard;
 import jp.neec.aitutor.guard.IntentClassifier;
+import jp.neec.aitutor.material.ChunkRepository;
+import jp.neec.aitutor.material.MaterialRetriever;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.metadata.Usage;
@@ -29,19 +33,26 @@ public class TutorConversationService {
     private final TutorChatService tutor;
     private final IntentClassifier classifier;
     private final ChitchatGuard guard;
+    private final MaterialRetriever retriever;
+
+    /** 出典として保存する抜粋の長さ */
+    static final int EXCERPT_CHARS = 500;
 
     public TutorConversationService(ConversationService conversations, TutorChatService tutor,
-                                    IntentClassifier classifier, ChitchatGuard guard) {
+                                    IntentClassifier classifier, ChitchatGuard guard, MaterialRetriever retriever) {
         this.conversations = conversations;
         this.tutor = tutor;
         this.classifier = classifier;
         this.guard = guard;
+        this.retriever = retriever;
     }
 
     /** ストリームで返すイベント */
     public sealed interface ChatEvent {
         /** 学習者の発話を保存した */
         record UserTurn(Long turnId) implements ChatEvent { }
+        /** 返答の前に、参照する資料の箇所（出典）を知らせる。返答中の [rank] と対応する */
+        record Sources(List<SourceView> sources) implements ChatEvent { }
         /** 返答の断片 */
         record Delta(String text) implements ChatEvent { }
         /** 返答が完了し保存した */
@@ -50,9 +61,19 @@ public class TutorConversationService {
         record Failed(String message) implements ChatEvent { }
     }
 
+    public record SourceView(int rank, Long materialId, String filename, Integer pageNumber) {
+        public static SourceView of(TurnSource s) {
+            return new SourceView(s.rank(), s.materialId(), s.filename(), s.pageNumber());
+        }
+    }
+
     /** 所有者でない会話なら、分類・ストリーム開始前に 404 を投げる */
     public Flux<ChatEvent> send(Long conversationId, Long userId, String content) {
         List<ConversationTurn> history = conversations.recentHistory(conversationId, userId);
+        // 資料の検索は分類と並行して行う
+        CompletableFuture<List<ChunkRepository.Hit>> retrieval = Mono
+                .fromCallable(() -> retriever.retrieve(userId, history, content))
+                .subscribeOn(Schedulers.boundedElastic()).toFuture();
         boolean nudge;
         ConversationTurn userTurn;
         if (guard.mayNudge(history)) {
@@ -66,9 +87,11 @@ public class TutorConversationService {
             userTurn = conversations.appendUserTurn(conversationId, userId, content, null);
             classifyInBackground(userTurn.getId(), history, content);
         }
-        Accumulator acc = new Accumulator(conversationId, nudge);
+        List<ChunkRepository.Hit> hits = retrieval.join();
+        List<TurnSource> sources = toSources(hits);
+        Accumulator acc = new Accumulator(conversationId, nudge, sources);
 
-        Flux<ChatEvent> deltas = tutor.stream(history, content, nudge)
+        Flux<ChatEvent> deltas = tutor.stream(history, content, nudge, hits)
                 .doOnNext(acc::add)
                 .map(TutorConversationService::text)
                 .filter(t -> !t.isEmpty())
@@ -78,7 +101,11 @@ public class TutorConversationService {
                 .map(turn -> (ChatEvent) new ChatEvent.Done(turn.getId(), turn.getModel()))
                 .subscribeOn(Schedulers.boundedElastic());
 
-        return Flux.concat(Mono.just(new ChatEvent.UserTurn(userTurn.getId())), deltas, done)
+        Flux<ChatEvent> head = sources.isEmpty()
+                ? Flux.just(new ChatEvent.UserTurn(userTurn.getId()))
+                : Flux.just(new ChatEvent.UserTurn(userTurn.getId()),
+                        new ChatEvent.Sources(sources.stream().map(SourceView::of).toList()));
+        return Flux.concat(head, deltas, done)
                 .onErrorResume(e -> {
                     log.warn("tutor reply failed: conversation={}", conversationId, e);
                     return Mono.fromCallable(() -> {
@@ -90,6 +117,16 @@ public class TutorConversationService {
                 // ブラウザが切断した（キャンセル）
                 .doOnCancel(() -> Schedulers.boundedElastic().schedule(
                         () -> acc.saveIfNotYet(ConversationTurn.Status.INTERRUPTED)));
+    }
+
+    static List<TurnSource> toSources(List<ChunkRepository.Hit> hits) {
+        java.util.ArrayList<TurnSource> out = new java.util.ArrayList<>();
+        for (int i = 0; i < hits.size(); i++) {
+            ChunkRepository.Hit h = hits.get(i);
+            String excerpt = h.content().length() > EXCERPT_CHARS ? h.content().substring(0, EXCERPT_CHARS) + "…" : h.content();
+            out.add(new TurnSource(i + 1, h.chunkId(), h.materialId(), h.filename(), h.pageNumber(), h.score(), excerpt));
+        }
+        return out;
     }
 
     private void classifyInBackground(Long turnId, List<ConversationTurn> history, String content) {
@@ -120,14 +157,16 @@ public class TutorConversationService {
     private final class Accumulator {
         private final Long conversationId;
         private final boolean learningNudge;
+        private final List<TurnSource> sources;
         private final StringBuilder text = new StringBuilder();
         private final AtomicReference<String> model = new AtomicReference<>();
         private final AtomicReference<Usage> usage = new AtomicReference<>();
         private final AtomicBoolean saved = new AtomicBoolean(false);
 
-        Accumulator(Long conversationId, boolean learningNudge) {
+        Accumulator(Long conversationId, boolean learningNudge, List<TurnSource> sources) {
             this.conversationId = conversationId;
             this.learningNudge = learningNudge;
+            this.sources = sources;
         }
 
         synchronized void add(ChatResponse r) {
@@ -153,7 +192,7 @@ public class TutorConversationService {
             }
             Usage u = usage.get();
             return conversations.appendAssistantTurn(conversationId, content, status, learningNudge, model.get(),
-                    u == null ? null : u.getPromptTokens(), u == null ? null : outputTokens(u));
+                    u == null ? null : u.getPromptTokens(), u == null ? null : outputTokens(u), sources);
         }
 
         void saveIfNotYet(ConversationTurn.Status status) {

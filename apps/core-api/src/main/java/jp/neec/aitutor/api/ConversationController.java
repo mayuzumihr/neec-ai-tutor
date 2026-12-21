@@ -47,12 +47,14 @@ public class ConversationController {
 
     @GetMapping("/{id}/turns")
     public List<TurnResponse> turns(@PathVariable Long id, @AuthenticationPrincipal OidcUser principal) {
-        return conversations.turns(id, userId(principal)).stream().map(TurnResponse::of).toList();
+        List<ConversationTurn> turns = conversations.turns(id, userId(principal));
+        var sources = conversations.sourcesOf(turns.stream().map(ConversationTurn::getId).toList());
+        return turns.stream().map(t -> TurnResponse.of(t, sources.getOrDefault(t.getId(), List.of()))).toList();
     }
 
     /**
      * 発話を送り、先生の返答を SSE で返す。
-     * イベント: user {turnId} → delta {text} ×n → done {turnId, model}（失敗時は error {message}）
+     * イベント: user {turnId} →（資料があれば）sources {sources} → delta {text} ×n → done {turnId, model}（失敗時は error {message}）
      */
     @PostMapping(path = "/{id}/messages", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<ChatEvent>> send(@PathVariable Long id, @Valid @RequestBody SendRequest request,
@@ -64,6 +66,7 @@ public class ConversationController {
     private static String eventName(ChatEvent e) {
         return switch (e) {
             case ChatEvent.UserTurn u -> "user";
+            case ChatEvent.Sources s -> "sources";
             case ChatEvent.Delta d -> "delta";
             case ChatEvent.Done d -> "done";
             case ChatEvent.Failed f -> "error";
@@ -85,10 +88,12 @@ public class ConversationController {
 
     /** intent は学習者の発話の分類、learningNudge は先生が学習へ戻るよう促した返答か（雑談ガード） */
     public record TurnResponse(Long id, String role, String content, String status, String intent,
-                               boolean learningNudge, Instant createdAt) {
-        static TurnResponse of(ConversationTurn t) {
+                               boolean learningNudge, List<TutorConversationService.SourceView> sources,
+                               Instant createdAt) {
+        static TurnResponse of(ConversationTurn t, List<jp.neec.aitutor.conversation.TurnSource> sources) {
             return new TurnResponse(t.getId(), t.getRole().name(), t.getContent(), t.getStatus().name(),
-                    t.getIntent() == null ? null : t.getIntent().name(), t.isLearningNudge(), t.getCreatedAt());
+                    t.getIntent() == null ? null : t.getIntent().name(), t.isLearningNudge(),
+                    sources.stream().map(TutorConversationService.SourceView::of).toList(), t.getCreatedAt());
         }
     }
 }
