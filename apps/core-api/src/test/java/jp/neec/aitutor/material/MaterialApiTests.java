@@ -1,0 +1,224 @@
+package jp.neec.aitutor.material;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oidcLogin;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.jayway.jsonpath.JsonPath;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+import jp.neec.aitutor.user.AppUserService;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.font.PDType1Font;
+import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.OidcLoginRequestPostProcessor;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+/** 埋め込みは偽物（単語が重なるほど近いベクトル）に差し替え、取り込み → 検索 → 削除をローカル DB で確かめる */
+@SpringBootTest
+@AutoConfigureMockMvc
+class MaterialApiTests {
+
+    @TempDir
+    static Path storageDir;
+
+    @DynamicPropertySource
+    static void storage(DynamicPropertyRegistry r) {
+        r.add("tutor.storage.gcs-bucket", () -> "");
+        r.add("tutor.storage.local-dir", () -> storageDir.toString());
+    }
+
+    @Autowired
+    MockMvc mvc;
+
+    @Autowired
+    AppUserService users;
+
+    @Autowired
+    JdbcTemplate jdbc;
+
+    @MockitoBean
+    Embedder embedder;
+
+    OidcLoginRequestPostProcessor alice;
+    OidcLoginRequestPostProcessor bob;
+
+    /** 単語（空白区切り・小文字）ごとに次元を立てる袋型ベクトル */
+    static float[] fakeEmbedding(String text) {
+        float[] v = new float[768];
+        for (String w : text.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+")) {
+            if (!w.isEmpty()) v[Math.floorMod(w.hashCode(), 768)] += 1;
+        }
+        v[767] += 0.01f; // ゼロベクトルを避ける
+        return v;
+    }
+
+    @BeforeEach
+    void setUp() {
+        alice = login("alice");
+        bob = login("bob");
+        when(embedder.modelName()).thenReturn("fake-embedding");
+        when(embedder.embedQuery(anyString())).thenAnswer(i -> fakeEmbedding(i.getArgument(0)));
+        when(embedder.embedDocuments(anyList())).thenAnswer(i ->
+                ((List<String>) i.getArgument(0)).stream().map(MaterialApiTests::fakeEmbedding).toList());
+    }
+
+    private OidcLoginRequestPostProcessor login(String name) {
+        String sub = "test-" + name + "-" + UUID.randomUUID();
+        users.upsertOnLogin(sub, name + "@example.com", name);
+        return oidcLogin().idToken(t -> t.subject(sub));
+    }
+
+    private String upload(OidcLoginRequestPostProcessor who, String filename, String type, byte[] content)
+            throws Exception {
+        return mvc.perform(multipart("/api/materials")
+                        .file(new MockMultipartFile("file", filename, type, content))
+                        .with(who).with(csrf()))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+    }
+
+    /** 1 ページ目と 2 ページ目に別の話題を書いた PDF */
+    static byte[] twoPagePdf(String page1, String page2) throws Exception {
+        try (PDDocument doc = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            for (String text : List.of(page1, page2)) {
+                PDPage page = new PDPage();
+                doc.addPage(page);
+                try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+                    cs.beginText();
+                    cs.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA), 12);
+                    cs.newLineAtOffset(50, 700);
+                    cs.showText(text);
+                    cs.endText();
+                }
+            }
+            doc.save(out);
+            return out.toByteArray();
+        }
+    }
+
+    @Test
+    void ingestsMarkdownAndFindsItBySearch() throws Exception {
+        String md = """
+                # HTTP の基本
+
+                HTTP method GET retrieves a resource. POST sends data to the server.
+                ステータスコード 200 は成功、404 は見つからないことを表します。
+                """;
+        String body = upload(alice, "http.md", "text/markdown", md.getBytes(StandardCharsets.UTF_8));
+
+        assertThat((String) JsonPath.read(body, "$.status")).isEqualTo("READY");
+        assertThat((Integer) JsonPath.read(body, "$.chunkCount")).isGreaterThanOrEqualTo(1);
+        long id = ((Number) JsonPath.read(body, "$.id")).longValue();
+        try (var files = Files.walk(storageDir)) {
+            assertThat(files.filter(Files::isRegularFile)).anyMatch(p -> p.getFileName().toString().equals("http.md"));
+        }
+
+        mvc.perform(get("/api/materials/search").param("q", "POST sends data").with(alice))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].materialId").value(id))
+                .andExpect(jsonPath("$[0].filename").value("http.md"));
+    }
+
+    @Test
+    void pdfChunksKeepPageNumbersForCitations() throws Exception {
+        byte[] pdf = twoPagePdf("TCP is a reliable connection oriented protocol.",
+                "UDP is a connectionless protocol used for streaming video.");
+        String body = upload(alice, "network.pdf", "application/pdf", pdf);
+
+        assertThat((String) JsonPath.read(body, "$.status")).isEqualTo("READY");
+        assertThat((Integer) JsonPath.read(body, "$.pageCount")).isEqualTo(2);
+        mvc.perform(get("/api/materials/search").param("q", "UDP streaming video").param("limit", "1").with(alice))
+                .andExpect(jsonPath("$[0].pageNumber").value(2))
+                .andExpect(jsonPath("$[0].content").value(org.hamcrest.Matchers.containsString("UDP")));
+    }
+
+    @Test
+    void sameFileIsNotIngestedTwice() throws Exception {
+        byte[] content = ("duplicate check " + UUID.randomUUID()).getBytes(StandardCharsets.UTF_8);
+        String first = upload(alice, "a.txt", "text/plain", content);
+        String second = upload(alice, "a-copy.txt", "text/plain", content);
+        assertThat((Object) JsonPath.read(second, "$.id")).isEqualTo(JsonPath.read(first, "$.id"));
+    }
+
+    @Test
+    void pdfWithoutTextFailsWithExplanation() throws Exception {
+        byte[] blank;
+        try (PDDocument doc = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            doc.addPage(new PDPage());
+            doc.save(out);
+            blank = out.toByteArray();
+        }
+        String body = upload(alice, "scan.pdf", "application/pdf", blank);
+        assertThat((String) JsonPath.read(body, "$.status")).isEqualTo("FAILED");
+        assertThat((String) JsonPath.read(body, "$.error")).contains("テキストを取り出せませんでした");
+    }
+
+    @Test
+    void embeddingFailureMarksFailedAndRetryRecovers() throws Exception {
+        byte[] content = ("retry check " + UUID.randomUUID()).getBytes(StandardCharsets.UTF_8);
+        when(embedder.embedDocuments(anyList())).thenThrow(new RuntimeException("vertex down"));
+        String failed = upload(alice, "r.txt", "text/plain", content);
+        assertThat((String) JsonPath.read(failed, "$.status")).isEqualTo("FAILED");
+
+        org.mockito.Mockito.doAnswer(i ->
+                ((List<String>) i.getArgument(0)).stream().map(MaterialApiTests::fakeEmbedding).toList())
+                .when(embedder).embedDocuments(anyList());
+        String retried = upload(alice, "r.txt", "text/plain", content);
+        assertThat((String) JsonPath.read(retried, "$.status")).isEqualTo("READY");
+        assertThat((Object) JsonPath.read(retried, "$.id")).isEqualTo(JsonPath.read(failed, "$.id"));
+    }
+
+    @Test
+    void otherUsersCannotSeeSearchOrDelete() throws Exception {
+        String secret = "kubernetes secret word " + UUID.randomUUID();
+        String body = upload(alice, "k8s.txt", "text/plain", secret.getBytes(StandardCharsets.UTF_8));
+        long id = ((Number) JsonPath.read(body, "$.id")).longValue();
+
+        mvc.perform(get("/api/materials").with(bob)).andExpect(jsonPath("$[?(@.id == " + id + ")]").isEmpty());
+        mvc.perform(get("/api/materials/search").param("q", secret).with(bob))
+                .andExpect(jsonPath("$[?(@.materialId == " + id + ")]").isEmpty());
+        mvc.perform(delete("/api/materials/{id}", id).with(bob).with(csrf())).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void deleteRemovesChunksAndFile() throws Exception {
+        String body = upload(alice, "del.txt", "text/plain",
+                ("to be deleted " + UUID.randomUUID()).getBytes(StandardCharsets.UTF_8));
+        long id = ((Number) JsonPath.read(body, "$.id")).longValue();
+
+        mvc.perform(delete("/api/materials/{id}", id).with(alice).with(csrf())).andExpect(status().isNoContent());
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM material_chunk WHERE material_id = ?", Long.class, id))
+                .isZero();
+        try (var files = Files.walk(storageDir)) {
+            assertThat(files.filter(Files::isRegularFile)).noneMatch(p -> p.getFileName().toString().equals("del.txt"));
+        }
+    }
+}

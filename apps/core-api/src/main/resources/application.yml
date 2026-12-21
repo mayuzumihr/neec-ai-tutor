@@ -12,6 +12,10 @@ server:
 spring:
   application:
     name: core-api
+  servlet:
+    multipart:
+      max-file-size: 20MB      # MaterialIngestionService.MAX_BYTES と合わせる
+      max-request-size: 21MB
   datasource:
     url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:tutor}
     username: ${DB_USER:tutor}
@@ -40,6 +44,14 @@ spring:
         project-id: ${GOOGLE_CLOUD_PROJECT:neec-ai-tutor-proto-aa}
         # global は新しいモデルが最も早く・広く使える（asia-northeast1 では未提供のモデルが多い）
         location: ${VERTEX_AI_LOCATION:global}
+        embedding:
+          vertex-ai: true
+          project-id: ${GOOGLE_CLOUD_PROJECT:neec-ai-tutor-proto-aa}
+          location: ${VERTEX_AI_LOCATION:global}
+          text:
+            # モデルや次元を変えたら全チャンクの埋め直しが必要（material_chunk.embedding_model に記録）
+            model: ${AI_EMBEDDING_MODEL:gemini-embedding-2}
+            dimensions: 768
         chat:
           # 既定モデル（実際に使うモデルは下の tutor.llm で用途ごとに決まる）
           model: ${AI_MODEL_STANDARD:gemini-3.8-flash}
@@ -47,6 +59,10 @@ spring:
 # LLM ルーター: 用途 → 階層 → プロバイダ・モデル。環境変数だけで切り替えられる
 # thinking-level は Gemini の思考量（MINIMAL/LOW/MEDIUM/HIGH、空ならモデルの既定）。思考トークンは出力として課金される
 tutor:
+  # 資料の原本の保存先。gcs-bucket を指定すると GCS、空ならローカルの local-dir
+  storage:
+    gcs-bucket: ${MATERIAL_BUCKET:}
+    local-dir: ${MATERIAL_LOCAL_DIR:.data/materials}
   llm:
     tiers:
       light:
