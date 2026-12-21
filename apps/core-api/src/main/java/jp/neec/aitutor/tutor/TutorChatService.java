@@ -1,10 +1,17 @@
 package jp.neec.aitutor.tutor;
 
+import java.util.List;
+import jp.neec.aitutor.conversation.ConversationTurn;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.stereotype.Service;
+import reactor.core.publisher.Flux;
 
 /**
- * 先生役との対話。いまは 1 往復のみ（会話履歴・ストリーミング・モデル切り替えはこの後で足す）。
+ * 先生役の LLM 呼び出し。会話の保存は {@link TutorConversationService} が受け持つ。
  */
 @Service
 public class TutorChatService {
@@ -22,7 +29,19 @@ public class TutorChatService {
         this.chatClient = builder.defaultSystem(SYSTEM_PROMPT).build();
     }
 
+    /** 履歴なしの 1 往復（動作確認用） */
     public String reply(String userMessage) {
         return chatClient.prompt().user(userMessage).call().content();
+    }
+
+    /** 直近の履歴（古い順）に続けて userMessage への返答をストリーミングする */
+    public Flux<ChatResponse> stream(List<ConversationTurn> history, String userMessage) {
+        List<Message> messages = history.stream()
+                .filter(t -> !t.getContent().isBlank())
+                .<Message>map(t -> t.getRole() == ConversationTurn.Role.USER
+                        ? new UserMessage(t.getContent())
+                        : new AssistantMessage(t.getContent()))
+                .toList();
+        return chatClient.prompt().messages(messages).user(userMessage).stream().chatResponse();
     }
 }

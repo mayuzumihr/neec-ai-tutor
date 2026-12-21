@@ -1,0 +1,174 @@
+package jp.neec.aitutor.api;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oidcLogin;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.jayway.jsonpath.JsonPath;
+import java.util.List;
+import java.util.UUID;
+import jp.neec.aitutor.conversation.ConversationTurn;
+import jp.neec.aitutor.conversation.ConversationTurnRepository;
+import jp.neec.aitutor.tutor.TutorChatService;
+import jp.neec.aitutor.user.AppUserService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.metadata.ChatResponseMetadata;
+import org.springframework.ai.chat.metadata.DefaultUsage;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.OidcLoginRequestPostProcessor;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import reactor.core.publisher.Flux;
+
+/** LLM はモックに差し替え、SSE の流れと DB への保存を確かめる */
+@SpringBootTest
+@AutoConfigureMockMvc
+class ConversationControllerTests {
+
+    @Autowired
+    MockMvc mvc;
+
+    @Autowired
+    AppUserService users;
+
+    @Autowired
+    ConversationTurnRepository turns;
+
+    @MockitoBean
+    TutorChatService tutor;
+
+    OidcLoginRequestPostProcessor alice;
+    OidcLoginRequestPostProcessor bob;
+
+    @BeforeEach
+    void setUp() {
+        alice = login("alice");
+        bob = login("bob");
+    }
+
+    private OidcLoginRequestPostProcessor login(String name) {
+        String sub = "test-" + name + "-" + UUID.randomUUID();
+        users.upsertOnLogin(sub, name + "@example.com", name);
+        return oidcLogin().idToken(t -> t.subject(sub));
+    }
+
+    private static ChatResponse chunk(String text) {
+        return new ChatResponse(List.of(new Generation(new AssistantMessage(text))));
+    }
+
+    private static ChatResponse lastChunk(String text) {
+        return new ChatResponse(List.of(new Generation(new AssistantMessage(text))),
+                ChatResponseMetadata.builder().model("test-model").usage(new DefaultUsage(12, 7, 19)).build());
+    }
+
+    private long createConversation(OidcLoginRequestPostProcessor who) throws Exception {
+        String body = mvc.perform(post("/api/conversations").with(who).with(csrf()))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        return ((Number) JsonPath.read(body, "$.id")).longValue();
+    }
+
+    private String send(OidcLoginRequestPostProcessor who, long conversationId, String content) throws Exception {
+        MvcResult started = mvc.perform(post("/api/conversations/{id}/messages", conversationId)
+                        .with(who).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"" + content + "\"}"))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        started.getAsyncResult(10_000);
+        return started.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void streamsReplyAndSavesBothTurns() throws Exception {
+        when(tutor.stream(anyList(), any())).thenReturn(Flux.just(chunk("こんにちは"), chunk("、"), lastChunk("どうぞ")));
+        long id = createConversation(alice);
+
+        String sse = send(alice, id, "GET と POST の違いは？");
+
+        assertThat(sse).contains("event:user", "event:delta", "event:done")
+                .contains("\"text\":\"こんにちは\"").contains("\"model\":\"test-model\"");
+        List<ConversationTurn> saved = turns.findByConversationIdOrderByIdAsc(id);
+        assertThat(saved).extracting(ConversationTurn::getRole)
+                .containsExactly(ConversationTurn.Role.USER, ConversationTurn.Role.ASSISTANT);
+        ConversationTurn reply = saved.get(1);
+        assertThat(reply.getContent()).isEqualTo("こんにちは、どうぞ");
+        assertThat(reply.getStatus()).isEqualTo(ConversationTurn.Status.COMPLETED);
+        assertThat(reply.getModel()).isEqualTo("test-model");
+        assertThat(reply.getInputTokens()).isEqualTo(12);
+        assertThat(reply.getOutputTokens()).isEqualTo(7);
+
+        // タイトルは最初の発話から付く
+        mvc.perform(get("/api/conversations").with(alice))
+                .andExpect(jsonPath("$[0].id").value(id))
+                .andExpect(jsonPath("$[0].title").value("GET と POST の違いは？"));
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void passesPreviousTurnsAsHistory() throws Exception {
+        when(tutor.stream(anyList(), any())).thenReturn(Flux.just(lastChunk("1 回目の返答")));
+        long id = createConversation(alice);
+        send(alice, id, "1 回目");
+
+        when(tutor.stream(anyList(), eq("2 回目"))).thenReturn(Flux.just(lastChunk("2 回目の返答")));
+        send(alice, id, "2 回目");
+
+        ArgumentCaptor<List<ConversationTurn>> history = ArgumentCaptor.forClass(List.class);
+        verify(tutor).stream(history.capture(), eq("2 回目"));
+        assertThat(history.getValue()).extracting(ConversationTurn::getContent)
+                .containsExactly("1 回目", "1 回目の返答");
+    }
+
+    @Test
+    void llmFailureSendsErrorEventAndKeepsPartialReply() throws Exception {
+        when(tutor.stream(anyList(), any()))
+                .thenReturn(Flux.concat(Flux.just(chunk("途中まで")), Flux.error(new RuntimeException("boom"))));
+        long id = createConversation(alice);
+
+        String sse = send(alice, id, "質問");
+
+        assertThat(sse).contains("event:error").doesNotContain("event:done");
+        ConversationTurn reply = turns.findByConversationIdOrderByIdAsc(id).get(1);
+        assertThat(reply.getContent()).isEqualTo("途中まで");
+        assertThat(reply.getStatus()).isEqualTo(ConversationTurn.Status.INTERRUPTED);
+    }
+
+    @Test
+    void otherUsersConversationIsNotFound() throws Exception {
+        long id = createConversation(alice);
+
+        mvc.perform(get("/api/conversations/{id}/turns", id).with(bob)).andExpect(status().isNotFound());
+        mvc.perform(post("/api/conversations/{id}/messages", id).with(bob).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"hi\"}"))
+                .andExpect(status().isNotFound());
+        assertThat(turns.findByConversationIdOrderByIdAsc(id)).isEmpty();
+    }
+
+    @Test
+    void blankMessageIsRejected() throws Exception {
+        long id = createConversation(alice);
+        mvc.perform(post("/api/conversations/{id}/messages", id).with(alice).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"  \"}"))
+                .andExpect(status().isBadRequest());
+    }
+}

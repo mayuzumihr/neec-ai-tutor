@@ -42,6 +42,8 @@ spring:
         location: ${VERTEX_AI_LOCATION:global}
         chat:
           model: ${AI_MODEL_STANDARD:gemini-3.8-flash}
+          # 思考トークンは出力として課金される。対話は LOW で十分（既定だと本文の 5 倍以上を思考に使った）
+          thinking-level: ${AI_THINKING_LEVEL:LOW}
 
 management:
   endpoints:

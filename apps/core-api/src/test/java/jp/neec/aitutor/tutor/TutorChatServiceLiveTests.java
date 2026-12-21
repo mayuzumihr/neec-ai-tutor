@@ -24,4 +24,17 @@ class TutorChatServiceLiveTests {
         System.out.println("tutor> " + reply);
         assertThat(reply).isNotBlank().containsPattern("[\\p{IsHiragana}\\p{IsKatakana}]");
     }
+
+    @Test
+    void streamsInChunksWithModelAndUsage() {
+        var chunks = tutor.stream(java.util.List.of(), "TCP と UDP の違いを 3 行で説明してください。")
+                .collectList().block(java.time.Duration.ofSeconds(60));
+        assertThat(chunks).isNotEmpty();
+        var last = chunks.get(chunks.size() - 1).getMetadata();
+        System.out.println("chunks=" + chunks.size() + " model=" + last.getModel() + " usage=" + last.getUsage());
+        System.out.println("tutor> " + chunks.stream().map(TutorConversationService::text)
+                .collect(java.util.stream.Collectors.joining()));
+        assertThat(chunks.size()).isGreaterThan(1);
+        assertThat(chunks.stream().anyMatch(c -> c.getMetadata().getModel() != null)).isTrue();
+    }
 }
