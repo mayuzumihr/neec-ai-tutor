@@ -52,6 +52,7 @@ class LlmRouterTests {
         m.put("tutor.llm.purposes.grading", "premium");
         m.put("tutor.llm.purposes.unit-plan", "standard");
         m.put("tutor.llm.purposes.rubric-draft", "standard");
+        m.put("tutor.llm.purposes.transcribe", "light");
         return m;
     }
 

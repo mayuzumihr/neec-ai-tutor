@@ -93,6 +93,7 @@ tutor:
       intent-classify: ${AI_TIER_INTENT_CLASSIFY:light}
       grading: ${AI_TIER_GRADING:premium}
       unit-plan: ${AI_TIER_UNIT_PLAN:standard}
+      transcribe: ${AI_TIER_TRANSCRIBE:light}
       rubric-draft: ${AI_TIER_RUBRIC_DRAFT:standard}
 
 management:

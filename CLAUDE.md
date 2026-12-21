@@ -106,6 +106,7 @@ cd apps/web && npm run dev
 - 評価: ルーブリックは学習開始時に確定（`RubricService.ensure`。学習目標が同じなら最新版を使い回す）。採点は `Grader`（用途 GRADING、既定 PREMIUM）。根拠はこの会話の学習者の発言だけで、根拠のない到達度は捨てて「評価なし」にする（`Grader.sanitize`）。相談はフィードバックにだけ使い、使った相談の ID を `evaluation.feedback_turn_ids` に残す
 - 教員: `TeacherAccess` が `TEACHER_EMAILS` と Google の `email_verified` で判定（リクエストごと。DB に役割は持たない）。`/api/teacher/**` は SecurityConfig で教員以外 403。教員の API は相談（intent = CONSULTATION）の発言本文を返さない。CSV は BOM 付き UTF-8 で、= + - @ で始まるセルに ' を前置する
 - 読み上げ: web が返答を文の区切り（。！？ 改行。コードブロックの途中では区切らない）ごとに `POST /api/voice/speech` へ送り、届いた順に再生する。サーバーは Markdown・コード・出典番号を読み上げ用に直してから Cloud Text-to-Speech（既定 `ja-JP-Chirp3-HD-Kore`、`TTS_VOICE`）で MP3 にする。口パクは再生中の音量、読み上げオフのときは返答の流れている間だけ動かす。キャラクターはこのサービス用に描いたオリジナルの SVG（利用規約の問題を避けるため。目・口を部品に分けてあり差し替えやすい）
+- 音声入力: web が録音を 16kHz モノラル 16bit PCM WAV に変換して `POST /api/voice/transcription` へ送り、Gemini（用途 `TRANSCRIBE`、既定 LIGHT）で書き起こして入力欄に入れる（自動では送信しない）。直前の先生の発言を用語の手がかりに渡す。**無音を渡すとモデルが話していない文を作る**（実測）ので、サーバーで音量を測り（`WavAudio`）小さすぎる音声はモデルに渡さない
 - 実 LLM を呼ぶテストは `*LiveTests` で、`RUN_LLM_TESTS=true` のときだけ動く（課金されるため）
 - Hikari のプールは 5、Cloud Run の max-instances は 2（VM の DB 接続数を抑える）
 
@@ -136,7 +137,7 @@ cd apps/web && npm run dev
    - 評価基準は全学習者で同一でなくてよい。ルーブリックは学習者・単元ごとに持ち、版管理して、評価結果には使用したルーブリックの版を記録する
 4. **フェーズ 4: キャラクター（スプライト＋口パク・まばたき）と音声（STT → LLM → TTS、口頭試問はリアルタイム型も検討）** ← 進行中
    - ~~キャラクター表示（口パク・まばたき）と返答の読み上げ（TTS）~~ 済（`web/src/app/character.tsx`、`web/src/lib/speaker.ts`、`voice/`）
-   - 音声入力（STT）
+   - ~~音声入力（STT）~~ 済（`web/src/lib/recorder.ts`、`voice/Transcriber`）
    - 口頭試問（リアルタイム型）
 5. フェーズ 5: Web 検索、画像生成のキャッシュ共有、コスト最適化、Live2D/VRM
 6. フェーズ 6: 運用（コスト監視、利用上限、プロンプト A/B）

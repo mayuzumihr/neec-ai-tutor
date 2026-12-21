@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { readSse } from "@/lib/sse";
 import { Speaker } from "@/lib/speaker";
+import { VoiceRecorder } from "@/lib/recorder";
 import Character from "./character";
 import Materials from "./materials";
 import StudyPanel, { type Evaluation, type Rubric, type Stage, stageLabel } from "./study-panel";
@@ -78,6 +79,71 @@ export default function Chat() {
   }, [streaming, speaking]);
   const mouth = speaking ? level : streaming && last?.content ? fakeLevel : 0;
   useEffect(() => () => speakerRef.current?.stop(), []);
+
+  // 音声入力: 録音 → 書き起こし → 入力欄へ（送信は学習者が確かめてから）
+  const MAX_RECORD_SECONDS = 60;
+  const recorderRef = useRef<VoiceRecorder | null>(null);
+  const autoStopRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [mic, setMic] = useState<"idle" | "recording" | "transcribing">("idle");
+  const [recSeconds, setRecSeconds] = useState(0);
+  useEffect(() => {
+    if (mic !== "recording") return;
+    const timer = setInterval(() => setRecSeconds((s) => s + 1), 1000);
+    return () => clearInterval(timer);
+  }, [mic]);
+  useEffect(
+    () => () => {
+      recorderRef.current?.cancel();
+      if (autoStopRef.current) clearTimeout(autoStopRef.current);
+    },
+    [],
+  );
+
+  async function startRecording() {
+    setError(null);
+    speakerRef.current?.stop(); // 先生の声を拾わないように
+    const recorder = new VoiceRecorder();
+    try {
+      await recorder.start();
+    } catch {
+      setError("マイクを使えませんでした。ブラウザのアドレスバーからマイクの使用を許可してください。");
+      return;
+    }
+    recorderRef.current = recorder;
+    setRecSeconds(0);
+    setMic("recording");
+    autoStopRef.current = setTimeout(() => void stopRecording(), MAX_RECORD_SECONDS * 1000);
+  }
+
+  async function stopRecording() {
+    const recorder = recorderRef.current;
+    if (!recorder) return;
+    recorderRef.current = null;
+    if (autoStopRef.current) clearTimeout(autoStopRef.current);
+    setMic("transcribing");
+    try {
+      const wav = await recorder.stop();
+      const form = new FormData();
+      form.append("audio", wav, "voice.wav");
+      // 直前の先生の発言を手がかりに渡す（用語の聞き取りがよくなる）
+      const lastTutor = [...turns].reverse().find((t) => t.role === "ASSISTANT")?.content;
+      if (lastTutor) form.append("context", lastTutor.slice(-500));
+      const res = await apiFetch("/api/voice/transcription", { method: "POST", body: form });
+      if (!res.ok) throw new Error(`書き起こしに失敗しました（${res.status}）`);
+      const { text, silent } = (await res.json()) as { text: string; silent: boolean };
+      if (silent || !text) {
+        setError("声が聞き取れませんでした。マイクに近づいて、もう一度話してください。");
+      } else {
+        setInput((v) => (v.trim() ? v.trimEnd() + " " : "") + text);
+        inputRef.current?.focus();
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setMic("idle");
+    }
+  }
 
   /** 単元の学習なら、評価基準と最新の評価を読み込む */
   async function loadStudy(c: Conversation) {
@@ -366,7 +432,26 @@ export default function Chat() {
             send();
           }}
         >
+          <button
+            type="button"
+            onClick={() => (mic === "recording" ? stopRecording() : startRecording())}
+            disabled={mic === "transcribing" || sending}
+            title={mic === "recording" ? "押して録音を終える" : "押して話す（最長 1 分）"}
+            aria-label={mic === "recording" ? "録音を終える" : "音声で入力する"}
+            className={`shrink-0 rounded-md border px-3 py-2 text-sm disabled:opacity-40 ${
+              mic === "recording"
+                ? "animate-pulse border-red-500 bg-red-50 text-red-700"
+                : "border-gray-300 hover:bg-gray-50"
+            }`}
+          >
+            {mic === "recording"
+              ? `⏺ ${Math.floor(recSeconds / 60)}:${String(recSeconds % 60).padStart(2, "0")} 終了`
+              : mic === "transcribing"
+                ? "書き起こし中…"
+                : "🎤"}
+          </button>
           <textarea
+            ref={inputRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
@@ -382,7 +467,7 @@ export default function Chat() {
             }}
             rows={2}
             maxLength={4000}
-            placeholder="メッセージを入力（Enter で送信、Shift+Enter で改行）"
+            placeholder="メッセージを入力（Enter で送信、Shift+Enter で改行。🎤 で音声入力）"
             className="flex-1 resize-none rounded-md border border-gray-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
           <button
