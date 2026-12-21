@@ -32,6 +32,16 @@ spring:
             client-id: ${GOOGLE_OAUTH_CLIENT_ID}
             client-secret: ${GOOGLE_OAUTH_CLIENT_SECRET}
             scope: openid, profile, email
+  ai:
+    google:
+      genai:
+        # Vertex AI モード。認証はローカルが ADC、Cloud Run が core-api SA（roles/aiplatform.user）
+        vertex-ai: true
+        project-id: ${GOOGLE_CLOUD_PROJECT:neec-ai-tutor-proto-aa}
+        # global は新しいモデルが最も早く・広く使える（asia-northeast1 では未提供のモデルが多い）
+        location: ${VERTEX_AI_LOCATION:global}
+        chat:
+          model: ${AI_MODEL_STANDARD:gemini-3.8-flash}
 
 management:
   endpoints:

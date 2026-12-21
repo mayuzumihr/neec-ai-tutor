@@ -84,13 +84,16 @@ cd apps/web && npm run dev
 - 未ログインの `/api/**` は 401 を返す（リダイレクトしない）
 - CSRF は `csrf.spa()`（XSRF-TOKEN Cookie → X-XSRF-TOKEN ヘッダー）。web の更新系リクエストは必ず `src/lib/api.ts` の `apiFetch` を通す。ログアウトは `POST /logout` で 204
 - Hibernate は `ddl-auto: validate`。スキーマ変更は必ず Flyway の新しいマイグレーション（V2__...）で行う
+- LLM は Spring AI 2.1 の `spring-ai-starter-model-google-genai`（Vertex AI モード）。旧 `vertex-ai-gemini` モジュールは 2.x で廃止。モデル名は `spring.ai.google.genai.chat.model`（`chat.options.model` は非推奨）
+- Vertex AI の location は `global`（`asia-northeast1` では新しいモデルの多くが NOT_FOUND）。モデルは環境変数 `AI_MODEL_STANDARD`（既定 `gemini-3.8-flash`）
+- 実 LLM を呼ぶテストは `*LiveTests` で、`RUN_LLM_TESTS=true` のときだけ動く（課金されるため）
 - Hikari のプールは 5、Cloud Run の max-instances は 2（VM の DB 接続数を抑える）
 
 ## ロードマップ
 
 1. **フェーズ 1: テキスト対話 MVP** ← 次
    - ~~ログアウト（Spring Security の CSRF を SPA 向けに設定）~~ 済
-   - Spring AI で Vertex AI（Gemini）に接続。ローカルは ADC
+   - ~~Spring AI で Vertex AI（Gemini）に接続。ローカルは ADC~~ 済（`tutor/TutorChatService`、1 往復のみ）
    - 先生役との対話を SSE でストリーミング表示、会話を DB に保存
    - LLM ルーター（軽量 / 標準 / 高性能をモデル設定で切り替え）。Spring AI の `ChatModel` 抽象に乗せ、プロバイダ（Gemini / Vertex AI Model Garden 経由の Claude 等）を差し替え可能にする
    - 雑談ガード（軽量モデルで発話を分類し、脱線が続けば学習へ戻す）
