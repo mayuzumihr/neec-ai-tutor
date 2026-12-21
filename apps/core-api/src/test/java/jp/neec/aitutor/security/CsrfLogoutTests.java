@@ -60,7 +60,9 @@ class CsrfLogoutTests {
                 .andExpect(status().is3xxRedirection())
                 .andReturn().getResponse().getHeader("Location");
         org.assertj.core.api.Assertions.assertThat(location)
-                .startsWith("https://accounts.google.com/").contains("prompt=select_account");
+                .startsWith("https://accounts.google.com/").contains("prompt=select_account")
+                // 利用ドメインのアカウントだけを選択画面に出す
+                .contains("hd=kmt-neec.jp");
     }
 
     @Test

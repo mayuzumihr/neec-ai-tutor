@@ -9,6 +9,10 @@ type Me = { id: number; email: string; displayName: string; role: string; teache
 export default function Home() {
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
+  // ログインに失敗すると core-api が /?loginError へ戻す（利用ドメイン外のアカウントなど）
+  const [loginError] = useState(
+    () => typeof window !== "undefined" && new URLSearchParams(window.location.search).has("loginError"),
+  );
 
   useEffect(() => {
     fetch("/api/me")
@@ -22,6 +26,12 @@ export default function Home() {
   if (!me) {
     return (
       <main className="p-8">
+        {loginError && (
+          <p className="mb-4 text-sm text-red-600">
+            ログインできませんでした。利用できるのは kmt-neec.jp の Google アカウントだけです。
+            別のアカウントでログインし直してください。
+          </p>
+        )}
         <a href="/oauth2/authorization/google" className="text-blue-600 underline">
           Google でログイン
         </a>
