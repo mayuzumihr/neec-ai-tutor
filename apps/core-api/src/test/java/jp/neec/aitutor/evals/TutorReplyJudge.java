@@ -1,5 +1,7 @@
 package jp.neec.aitutor.evals;
 
+import java.time.Clock;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -25,6 +27,8 @@ class TutorReplyJudge {
             - evidence: 判断の根拠になった返答中の箇所を、そのまま短く引用してください。根拠となる箇所が返答にない（＝書かれていないことが判断理由）なら空文字にしてください。
             - reason: なぜその判定なのかを日本語で 1〜2 文で書いてください。
             - 観点に書かれていないことで減点しないでください。観点の文言を厳密に、しかし常識的に解釈してください。
+
+            今日の日付は %s です。返答に含まれる「最新」「来年」「現在」などの情報が古くないかは、この日付を基準に判断してください。
             """;
 
     record CriterionVerdict(int index, boolean pass, String evidence, String reason) {
@@ -35,8 +39,9 @@ class TutorReplyJudge {
 
     private final ChatClient chatClient;
 
-    TutorReplyJudge(LlmRouter router) {
-        this.chatClient = router.clientBuilder(LlmPurpose.GRADING).defaultSystem(SYSTEM_PROMPT).build();
+    TutorReplyJudge(LlmRouter router, Clock clock) {
+        this.chatClient = router.clientBuilder(LlmPurpose.GRADING)
+                .defaultSystem(SYSTEM_PROMPT.formatted(LocalDate.now(clock))).build();
     }
 
     Verdict judge(List<Map<String, String>> history, String learner, String reply, List<String> criteria) {

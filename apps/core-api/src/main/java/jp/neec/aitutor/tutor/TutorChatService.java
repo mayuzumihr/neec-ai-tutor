@@ -1,5 +1,8 @@
 package jp.neec.aitutor.tutor;
 
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import jp.neec.aitutor.conversation.ConversationTurn;
 import jp.neec.aitutor.guard.ChitchatGuard;
@@ -27,15 +30,35 @@ public class TutorChatService {
             - 会話に出てきた例・コード・値は、そのまま引き続き使ってください。説明のために別の例へ勝手に置き換えないでください。
             """;
 
-    private final ChatClient chatClient;
+    /** 今日の日付と、知識の時点についての注意。LLM は日付を知らず、学習データの時点を「今」と思い込むため */
+    public static final String DATE_NOTE = """
 
-    public TutorChatService(LlmRouter router) {
-        this.chatClient = router.clientBuilder(LlmPurpose.TUTOR_CHAT).defaultSystem(SYSTEM_PROMPT).build();
+            【今日の日付】%s
+            あなたの知識はある時点までのもので、それ以降のこと（新しいバージョン・リリース・ニュース・流行など）は知らない可能性があります。
+            「最新」「現在」に関わること（最新バージョン、今の主流、今の推奨など）は断定しないでください。
+            あなたの知識の時点の情報であることを添え、公式サイトなどで最新の情報を確認するよう勧めてください。
+            """;
+
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy年M月d日");
+
+    private final ChatClient chatClient;
+    private final Clock clock;
+
+    public TutorChatService(LlmRouter router, Clock clock) {
+        this.chatClient = router.clientBuilder(LlmPurpose.TUTOR_CHAT).build();
+        this.clock = clock;
+    }
+
+    /** 今回の返答に使うシステムプロンプト（基本の指示 + 今日の日付 + 必要なら学習へ戻す指示） */
+    String systemPrompt(boolean learningNudge) {
+        return SYSTEM_PROMPT
+                + DATE_NOTE.formatted(LocalDate.now(clock).format(DATE))
+                + (learningNudge ? ChitchatGuard.NUDGE_INSTRUCTION : "");
     }
 
     /** 履歴なしの 1 往復（動作確認用） */
     public String reply(String userMessage) {
-        return chatClient.prompt().user(userMessage).call().content();
+        return chatClient.prompt().system(systemPrompt(false)).user(userMessage).call().content();
     }
 
     /**
@@ -49,10 +72,7 @@ public class TutorChatService {
                         ? new UserMessage(t.getContent())
                         : new AssistantMessage(t.getContent()))
                 .toList();
-        var prompt = chatClient.prompt();
-        if (learningNudge) {
-            prompt = prompt.system(SYSTEM_PROMPT + ChitchatGuard.NUDGE_INSTRUCTION);
-        }
-        return prompt.messages(messages).user(userMessage).stream().chatResponse();
+        return chatClient.prompt().system(systemPrompt(learningNudge))
+                .messages(messages).user(userMessage).stream().chatResponse();
     }
 }

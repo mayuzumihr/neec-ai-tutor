@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -45,6 +46,9 @@ class EvalsTests {
 
     @Autowired
     TutorChatService tutor;
+
+    @Autowired
+    Clock clock;
 
     // ---------------------------------------------------------------- 発話分類
 
@@ -109,7 +113,7 @@ class EvalsTests {
     void tutorReply() throws Exception {
         Map<String, Object> suite = EvalSupport.loadSuite("tutor-reply.yaml");
         Map<String, Object> criteria = EvalSupport.passCriteria(suite);
-        TutorReplyJudge judge = new TutorReplyJudge(router);
+        TutorReplyJudge judge = new TutorReplyJudge(router, clock);
 
         List<Map<String, Object>> results = EvalSupport.runParallel(EvalSupport.cases(suite), 3, c -> {
             Object rawHistory = c.get("history");
@@ -155,7 +159,7 @@ class EvalsTests {
         String summary = "合格 %d/%d (%.0f%%)".formatted(passed, total, passRate * 100);
 
         Map<String, Object> out = header("tutor-reply", LlmPurpose.TUTOR_CHAT,
-                TutorChatService.SYSTEM_PROMPT + ChitchatGuard.NUDGE_INSTRUCTION);
+                TutorChatService.SYSTEM_PROMPT + TutorChatService.DATE_NOTE + ChitchatGuard.NUDGE_INSTRUCTION);
         out.put("judge_model", router.tierSettings(router.tierFor(LlmPurpose.GRADING)).model());
         out.put("judge_prompt_sha256", EvalSupport.sha256Short(TutorReplyJudge.SYSTEM_PROMPT));
         out.put("summary", summary);
