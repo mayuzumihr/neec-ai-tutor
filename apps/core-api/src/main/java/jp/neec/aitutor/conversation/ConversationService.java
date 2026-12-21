@@ -32,6 +32,28 @@ public class ConversationService {
         return conversations.save(new Conversation(userId));
     }
 
+    @Transactional
+    public Conversation createForUnit(Long userId, UnitSnapshot unit, Long rubricId) {
+        return conversations.save(Conversation.forUnit(userId, unit, rubricId));
+    }
+
+    /** 所有者でなければ 404 */
+    @Transactional(readOnly = true)
+    public Conversation get(Long conversationId, Long userId) {
+        return requireOwned(conversationId, userId);
+    }
+
+    @Transactional
+    public void moveTo(Long conversationId, Long userId, Stage stage) {
+        requireOwned(conversationId, userId).moveTo(stage);
+    }
+
+    /** 相談（人生相談・学習の悩みなど）の発話。新しい順に最大 limit 件 */
+    @Transactional(readOnly = true)
+    public List<ConversationTurn> consultations(Long userId, int limit) {
+        return turns.findByUserAndIntent(userId, ConversationTurn.Intent.CONSULTATION, Limit.of(limit));
+    }
+
     @Transactional(readOnly = true)
     public List<Conversation> list(Long userId) {
         return conversations.findByUserIdOrderByUpdatedAtDesc(userId);
@@ -58,7 +80,8 @@ public class ConversationService {
     public ConversationTurn appendUserTurn(Long conversationId, Long userId, String content,
                                            ConversationTurn.Intent intent) {
         Conversation conversation = requireOwned(conversationId, userId);
-        ConversationTurn saved = turns.save(ConversationTurn.user(conversationId, content, intent));
+        ConversationTurn saved = turns.save(
+                ConversationTurn.user(conversationId, content, intent).inStage(conversation.getStage()));
         conversation.touch(content);
         return saved;
     }
@@ -74,9 +97,10 @@ public class ConversationService {
     public ConversationTurn appendAssistantTurn(Long conversationId, String content, ConversationTurn.Status status,
                                                 boolean learningNudge, String model, Integer inputTokens,
                                                 Integer outputTokens, List<TurnSource> turnSources) {
-        conversations.findById(conversationId).ifPresent(c -> c.touch(null));
+        Conversation conversation = conversations.findById(conversationId).orElse(null);
+        if (conversation != null) conversation.touch(null);
         ConversationTurn saved = turns.save(ConversationTurn.assistant(conversationId, content, status, learningNudge,
-                model, inputTokens, outputTokens));
+                model, inputTokens, outputTokens).inStage(conversation == null ? null : conversation.getStage()));
         turns.flush();
         sources.insertAll(saved.getId(), turnSources);
         return saved;

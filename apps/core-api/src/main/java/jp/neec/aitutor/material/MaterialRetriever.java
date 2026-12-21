@@ -46,6 +46,28 @@ public class MaterialRetriever {
         }
     }
 
+    /**
+     * 単元の学習中の検索。単元の資料に限る。
+     * 段階の始まり（学習者の発話なし）は単元の範囲から閾値なしで、発話への返答は資料全体から閾値ありで探す
+     */
+    public List<ChunkRepository.Hit> retrieveForUnit(Long userId, jp.neec.aitutor.conversation.UnitSnapshot unit,
+                                                     List<ConversationTurn> history, String userMessage) {
+        try {
+            if (userMessage == null) {
+                String query = unit.title() + "\n" + unit.summary() + "\n" + String.join("\n", unit.objectives());
+                return chunks.searchInMaterial(userId, unit.materialId(), unit.chunkFrom(), unit.chunkTo(),
+                        embedder.embedQuery(query), topK);
+            }
+            return chunks.searchInMaterial(userId, unit.materialId(), null, null,
+                            embedder.embedQuery(queryFor(history, userMessage)), topK).stream()
+                    .filter(h -> h.score() >= minScore)
+                    .toList();
+        } catch (RuntimeException e) {
+            log.warn("unit retrieval failed: user={} material={}", userId, unit.materialId(), e);
+            return List.of();
+        }
+    }
+
     static String queryFor(List<ConversationTurn> history, String userMessage) {
         if (userMessage.strip().length() >= SHORT_MESSAGE) return userMessage;
         String lastTutor = history.reversed().stream()

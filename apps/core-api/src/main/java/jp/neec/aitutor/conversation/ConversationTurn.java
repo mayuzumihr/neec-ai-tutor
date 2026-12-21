@@ -46,6 +46,10 @@ public class ConversationTurn {
     @Column(name = "learning_nudge", nullable = false)
     private boolean learningNudge;
 
+    /** 単元の学習中の発話なら、そのときの段階 */
+    @Enumerated(EnumType.STRING)
+    private Stage stage;
+
     @Column(name = "created_at", nullable = false, insertable = false, updatable = false)
     private Instant createdAt;
 
@@ -88,6 +92,12 @@ public class ConversationTurn {
     public Integer getInputTokens() { return inputTokens; }
     public Integer getOutputTokens() { return outputTokens; }
     public Intent getIntent() { return intent; }
+    public Stage getStage() { return stage; }
+
+    ConversationTurn inStage(Stage stage) {
+        this.stage = stage;
+        return this;
+    }
     public boolean isLearningNudge() { return learningNudge; }
     public Instant getCreatedAt() { return createdAt; }
 }

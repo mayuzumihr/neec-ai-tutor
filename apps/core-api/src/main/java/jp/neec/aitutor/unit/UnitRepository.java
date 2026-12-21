@@ -32,6 +32,21 @@ public class UnitRepository {
                 materialId);
     }
 
+    /** 学習者の資料の単元なら返す */
+    public java.util.Optional<Unit> findOwned(long unitId, long userId) {
+        return jdbc.query("""
+                        SELECT u.id, u.material_id, u.position, u.title, u.summary, u.objectives::text, u.chunk_from,
+                               u.chunk_to, u.page_from, u.page_to, u.model, u.created_at
+                        FROM unit u JOIN material m ON m.id = u.material_id
+                        WHERE u.id = ? AND m.user_id = ?
+                        """,
+                (rs, i) -> new Unit(rs.getLong(1), rs.getLong(2), rs.getInt(3), rs.getString(4), rs.getString(5),
+                        JSON.readValue(rs.getString(6), STRINGS), rs.getInt(7), rs.getInt(8),
+                        (Integer) rs.getObject(9), (Integer) rs.getObject(10), rs.getString(11),
+                        rs.getTimestamp(12).toInstant()),
+                unitId, userId).stream().findFirst();
+    }
+
     /** 既存の単元を消して入れ替える（呼び出し側のトランザクション内で） */
     public void replace(long materialId, List<Unit> units) {
         jdbc.update("DELETE FROM unit WHERE material_id = ?", materialId);

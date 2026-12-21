@@ -9,5 +9,7 @@ public enum LlmPurpose {
     /** 回答の採点（フェーズ 3） */
     GRADING,
     /** 資料から単元構成を作る */
-    UNIT_PLAN
+    UNIT_PLAN,
+    /** 単元の学習目標から評価基準（ルーブリック）を作る */
+    RUBRIC_DRAFT
 }

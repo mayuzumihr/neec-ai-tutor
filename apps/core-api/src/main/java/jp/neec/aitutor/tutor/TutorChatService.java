@@ -65,8 +65,14 @@ public class TutorChatService {
 
     /** 今回の返答に使うシステムプロンプト（基本の指示 + 今日の日付 + 参考資料 + 必要なら学習へ戻す指示） */
     String systemPrompt(boolean learningNudge, List<ChunkRepository.Hit> sources) {
+        return systemPrompt(learningNudge, sources, "");
+    }
+
+    /** study: 単元の学習なら、単元と今の段階の指示（{@link StudyPrompts}）。ただの会話なら空 */
+    String systemPrompt(boolean learningNudge, List<ChunkRepository.Hit> sources, String study) {
         return SYSTEM_PROMPT
                 + DATE_NOTE.formatted(LocalDate.now(clock).format(DATE))
+                + study
                 + sourcesBlock(sources)
                 + (learningNudge ? ChitchatGuard.NUDGE_INSTRUCTION : "");
     }
@@ -104,13 +110,18 @@ public class TutorChatService {
     /** sources: 資料から探した箇所（RAG）。返答では [1] のような番号で出典を示させる */
     public Flux<ChatResponse> stream(List<ConversationTurn> history, String userMessage, boolean learningNudge,
                                      List<ChunkRepository.Hit> sources) {
+        return stream(history, userMessage, learningNudge, sources, "");
+    }
+
+    public Flux<ChatResponse> stream(List<ConversationTurn> history, String userMessage, boolean learningNudge,
+                                     List<ChunkRepository.Hit> sources, String study) {
         List<Message> messages = history.stream()
                 .filter(t -> !t.getContent().isBlank())
                 .<Message>map(t -> t.getRole() == ConversationTurn.Role.USER
                         ? new UserMessage(t.getContent())
                         : new AssistantMessage(t.getContent()))
                 .toList();
-        return chatClient.prompt().system(systemPrompt(learningNudge, sources))
+        return chatClient.prompt().system(systemPrompt(learningNudge, sources, study))
                 .messages(messages).user(userMessage).stream().chatResponse();
     }
 }

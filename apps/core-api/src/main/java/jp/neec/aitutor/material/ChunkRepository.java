@@ -58,6 +58,24 @@ public class ChunkRepository {
                 "SELECT EXISTS (SELECT 1 FROM material WHERE user_id = ? AND status = 'READY')", Boolean.class, userId));
     }
 
+    /** 1 つの資料（chunkFrom〜chunkTo が null でなければその範囲）から、クエリに近いチャンクを上位 limit 件 */
+    public List<Hit> searchInMaterial(long userId, long materialId, Integer chunkFrom, Integer chunkTo,
+                                      float[] query, int limit) {
+        String v = toVectorLiteral(query);
+        return jdbc.query("""
+                        SELECT c.id, c.material_id, m.filename, c.page_number, c.content,
+                               1 - (c.embedding <=> ?::vector) AS score
+                        FROM material_chunk c JOIN material m ON m.id = c.material_id
+                        WHERE m.user_id = ? AND m.status = 'READY' AND m.id = ?
+                          AND (?::int IS NULL OR c.chunk_index BETWEEN ?::int AND ?::int)
+                        ORDER BY c.embedding <=> ?::vector
+                        LIMIT ?
+                        """,
+                (rs, i) -> new Hit(rs.getLong(1), rs.getLong(2), rs.getString(3),
+                        (Integer) rs.getObject(4), rs.getString(5), rs.getDouble(6)),
+                v, userId, materialId, chunkFrom, chunkFrom, chunkTo, v, limit);
+    }
+
     /** 学習者の READY な資料から、クエリに近いチャンクを上位 limit 件（score はコサイン類似度） */
     public List<Hit> search(long userId, float[] query, int limit) {
         String v = toVectorLiteral(query);

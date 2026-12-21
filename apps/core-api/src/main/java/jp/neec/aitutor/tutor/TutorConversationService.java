@@ -4,7 +4,10 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import jp.neec.aitutor.conversation.Conversation;
 import jp.neec.aitutor.conversation.ConversationService;
+import jp.neec.aitutor.conversation.Stage;
+import jp.neec.aitutor.evaluation.EvaluationRepository;
 import jp.neec.aitutor.conversation.ConversationTurn;
 import jp.neec.aitutor.conversation.TurnSource;
 import jp.neec.aitutor.guard.ChitchatGuard;
@@ -15,7 +18,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -34,12 +39,15 @@ public class TutorConversationService {
     private final IntentClassifier classifier;
     private final ChitchatGuard guard;
     private final MaterialRetriever retriever;
+    private final EvaluationRepository evaluations;
 
     /** 出典として保存する抜粋の長さ */
     static final int EXCERPT_CHARS = 500;
 
     public TutorConversationService(ConversationService conversations, TutorChatService tutor,
-                                    IntentClassifier classifier, ChitchatGuard guard, MaterialRetriever retriever) {
+                                    IntentClassifier classifier, ChitchatGuard guard, MaterialRetriever retriever,
+                                    EvaluationRepository evaluations) {
+        this.evaluations = evaluations;
         this.conversations = conversations;
         this.tutor = tutor;
         this.classifier = classifier;
@@ -49,6 +57,8 @@ public class TutorConversationService {
 
     /** ストリームで返すイベント */
     public sealed interface ChatEvent {
+        /** 単元の学習の段階が変わった（段階の始まりの返答の前に送る） */
+        record StageChanged(Stage stage) implements ChatEvent { }
         /** 学習者の発話を保存した */
         record UserTurn(Long turnId) implements ChatEvent { }
         /** 返答の前に、参照する資料の箇所（出典）を知らせる。返答中の [rank] と対応する */
@@ -69,10 +79,13 @@ public class TutorConversationService {
 
     /** 所有者でない会話なら、分類・ストリーム開始前に 404 を投げる */
     public Flux<ChatEvent> send(Long conversationId, Long userId, String content) {
+        Conversation conversation = conversations.get(conversationId, userId);
         List<ConversationTurn> history = conversations.recentHistory(conversationId, userId);
-        // 資料の検索は分類と並行して行う
+        // 資料の検索は分類と並行して行う。単元の学習中は単元の資料から探す
         CompletableFuture<List<ChunkRepository.Hit>> retrieval = Mono
-                .fromCallable(() -> retriever.retrieve(userId, history, content))
+                .fromCallable(() -> conversation.isStudy()
+                        ? retriever.retrieveForUnit(userId, conversation.getUnitSnapshot(), history, content)
+                        : retriever.retrieve(userId, history, content))
                 .subscribeOn(Schedulers.boundedElastic()).toFuture();
         boolean nudge;
         ConversationTurn userTurn;
@@ -88,10 +101,44 @@ public class TutorConversationService {
             classifyInBackground(userTurn.getId(), history, content);
         }
         List<ChunkRepository.Hit> hits = retrieval.join();
+        return reply(conversationId, Flux.just(new ChatEvent.UserTurn(userTurn.getId())), history, content, nudge,
+                hits, studyBlock(conversation, conversation.getStage()));
+    }
+
+    /**
+     * 単元の学習の段階を始める。先生が最初に話す（学習者の発話は保存しない）。
+     * 進めるのは次の段階へだけ。今の段階を始め直せるのは、まだ発話がないとき（学習の開始直後）だけ
+     */
+    public Flux<ChatEvent> openStage(Long conversationId, Long userId, Stage target) {
+        Conversation conversation = conversations.get(conversationId, userId);
+        if (!conversation.isStudy()) throw new ResponseStatusException(HttpStatus.CONFLICT, "単元の学習ではありません");
+        Stage current = conversation.getStage();
+        boolean fresh = conversations.recentHistory(conversationId, userId).isEmpty();
+        if (!(target == current && fresh) && target != current.next()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "「" + current.label() + "」から「" + target.label() + "」へは進めません");
+        }
+        if (target != current) conversations.moveTo(conversationId, userId, target);
+        List<ConversationTurn> history = conversations.recentHistory(conversationId, userId);
+        List<ChunkRepository.Hit> hits = retriever.retrieveForUnit(userId, conversation.getUnitSnapshot(), history, null);
+        return reply(conversationId, Flux.just(new ChatEvent.StageChanged(target)), history,
+                StudyPrompts.opening(target), false, hits, studyBlock(conversation, target));
+    }
+
+    private String studyBlock(Conversation conversation, Stage stage) {
+        if (!conversation.isStudy()) return "";
+        var latest = stage == Stage.DONE
+                ? evaluations.findByConversation(conversation.getId()).stream().findFirst().orElse(null) : null;
+        return StudyPrompts.block(conversation.getUnitSnapshot(), stage, latest);
+    }
+
+    /** 先生の返答をストリーミングし、完了・中断時に保存する。first は返答の前に送るイベント */
+    private Flux<ChatEvent> reply(Long conversationId, Flux<ChatEvent> first, List<ConversationTurn> history,
+                                  String message, boolean nudge, List<ChunkRepository.Hit> hits, String study) {
         List<TurnSource> sources = toSources(hits);
         Accumulator acc = new Accumulator(conversationId, nudge, sources);
 
-        Flux<ChatEvent> deltas = tutor.stream(history, content, nudge, hits)
+        Flux<ChatEvent> deltas = tutor.stream(history, message, nudge, hits, study)
                 .doOnNext(acc::add)
                 .map(TutorConversationService::text)
                 .filter(t -> !t.isEmpty())
@@ -101,10 +148,8 @@ public class TutorConversationService {
                 .map(turn -> (ChatEvent) new ChatEvent.Done(turn.getId(), turn.getModel()))
                 .subscribeOn(Schedulers.boundedElastic());
 
-        Flux<ChatEvent> head = sources.isEmpty()
-                ? Flux.just(new ChatEvent.UserTurn(userTurn.getId()))
-                : Flux.just(new ChatEvent.UserTurn(userTurn.getId()),
-                        new ChatEvent.Sources(sources.stream().map(SourceView::of).toList()));
+        Flux<ChatEvent> head = sources.isEmpty() ? first
+                : first.concatWith(Flux.just(new ChatEvent.Sources(sources.stream().map(SourceView::of).toList())));
         return Flux.concat(head, deltas, done)
                 .onErrorResume(e -> {
                     log.warn("tutor reply failed: conversation={}", conversationId, e);

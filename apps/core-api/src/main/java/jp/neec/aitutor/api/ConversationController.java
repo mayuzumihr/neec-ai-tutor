@@ -8,6 +8,12 @@ import java.util.List;
 import jp.neec.aitutor.conversation.Conversation;
 import jp.neec.aitutor.conversation.ConversationService;
 import jp.neec.aitutor.conversation.ConversationTurn;
+import jp.neec.aitutor.conversation.Stage;
+import jp.neec.aitutor.evaluation.Evaluation;
+import jp.neec.aitutor.evaluation.EvaluationService;
+import jp.neec.aitutor.evaluation.Rubric;
+import jp.neec.aitutor.study.StudyService;
+import jakarta.validation.constraints.NotNull;
 import jp.neec.aitutor.tutor.TutorConversationService;
 import jp.neec.aitutor.tutor.TutorConversationService.ChatEvent;
 import jp.neec.aitutor.user.AppUserService;
@@ -26,12 +32,57 @@ public class ConversationController {
     private final ConversationService conversations;
     private final TutorConversationService tutorConversation;
     private final AppUserService users;
+    private final StudyService study;
+    private final EvaluationService evaluations;
 
     public ConversationController(ConversationService conversations, TutorConversationService tutorConversation,
-                                  AppUserService users) {
+                                  AppUserService users, StudyService study, EvaluationService evaluations) {
         this.conversations = conversations;
         this.tutorConversation = tutorConversation;
         this.users = users;
+        this.study = study;
+        this.evaluations = evaluations;
+    }
+
+    /** 単元の学習を始める（評価基準を確定するため数秒かかる）。続けて POST /{id}/stage {stage: PRESENT} で先生が話し始める */
+    @PostMapping(params = "unitId")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ConversationResponse startStudy(@RequestParam Long unitId, @AuthenticationPrincipal OidcUser principal) {
+        return ConversationResponse.of(study.start(unitId, userId(principal)));
+    }
+
+    @GetMapping("/{id}")
+    public ConversationResponse get(@PathVariable Long id, @AuthenticationPrincipal OidcUser principal) {
+        return ConversationResponse.of(conversations.get(id, userId(principal)));
+    }
+
+    /**
+     * 単元の学習の段階を始める（次の段階へ進む）。先生が最初に話す。
+     * イベント: stage {stage} →（資料があれば）sources → delta ×n → done（失敗時は error）
+     */
+    @PostMapping(path = "/{id}/stage", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<ServerSentEvent<ChatEvent>> openStage(@PathVariable Long id, @Valid @RequestBody StageRequest request,
+                                                      @AuthenticationPrincipal OidcUser principal) {
+        return tutorConversation.openStage(id, userId(principal), request.stage())
+                .map(e -> ServerSentEvent.<ChatEvent>builder(e).event(eventName(e)).build());
+    }
+
+    /** 評価基準（何を基準に評価するか）。学習者が学習中にいつでも見られる */
+    @GetMapping("/{id}/rubric")
+    public Rubric rubric(@PathVariable Long id, @AuthenticationPrincipal OidcUser principal) {
+        return evaluations.rubricOf(id, userId(principal));
+    }
+
+    /** 確認の段階の回答を評価する（高性能モデルで数十秒かかる）。評価後は振り返りの段階になる */
+    @PostMapping("/{id}/evaluations")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Evaluation evaluate(@PathVariable Long id, @AuthenticationPrincipal OidcUser principal) {
+        return evaluations.evaluate(id, userId(principal));
+    }
+
+    @GetMapping("/{id}/evaluations")
+    public List<Evaluation> evaluations(@PathVariable Long id, @AuthenticationPrincipal OidcUser principal) {
+        return evaluations.list(id, userId(principal));
     }
 
     @PostMapping
@@ -65,6 +116,7 @@ public class ConversationController {
 
     private static String eventName(ChatEvent e) {
         return switch (e) {
+            case ChatEvent.StageChanged s -> "stage";
             case ChatEvent.UserTurn u -> "user";
             case ChatEvent.Sources s -> "sources";
             case ChatEvent.Delta d -> "delta";
@@ -80,20 +132,28 @@ public class ConversationController {
     public record SendRequest(@NotBlank @Size(max = 4000) String content) {
     }
 
-    public record ConversationResponse(Long id, String title, Instant updatedAt) {
+    public record StageRequest(@NotNull Stage stage) {
+    }
+
+    /** stage・unitTitle・objectives は単元の学習のときだけ（ただの会話は null） */
+    public record ConversationResponse(Long id, String title, Instant updatedAt, Stage stage, String unitTitle,
+                                       List<String> objectives) {
         static ConversationResponse of(Conversation c) {
-            return new ConversationResponse(c.getId(), c.getTitle(), c.getUpdatedAt());
+            var unit = c.getUnitSnapshot();
+            return new ConversationResponse(c.getId(), c.getTitle(), c.getUpdatedAt(), c.getStage(),
+                    unit == null ? null : unit.title(), unit == null ? null : unit.objectives());
         }
     }
 
     /** intent は学習者の発話の分類、learningNudge は先生が学習へ戻るよう促した返答か（雑談ガード） */
     public record TurnResponse(Long id, String role, String content, String status, String intent,
                                boolean learningNudge, List<TutorConversationService.SourceView> sources,
-                               Instant createdAt) {
+                               Stage stage, Instant createdAt) {
         static TurnResponse of(ConversationTurn t, List<jp.neec.aitutor.conversation.TurnSource> sources) {
             return new TurnResponse(t.getId(), t.getRole().name(), t.getContent(), t.getStatus().name(),
                     t.getIntent() == null ? null : t.getIntent().name(), t.isLearningNudge(),
-                    sources.stream().map(TutorConversationService.SourceView::of).toList(), t.getCreatedAt());
+                    sources.stream().map(TutorConversationService.SourceView::of).toList(), t.getStage(),
+                    t.getCreatedAt());
         }
     }
 }

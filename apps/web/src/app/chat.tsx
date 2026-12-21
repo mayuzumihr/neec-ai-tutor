@@ -3,8 +3,15 @@ import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { readSse } from "@/lib/sse";
 import Materials from "./materials";
+import StudyPanel, { type Evaluation, type Rubric, type Stage, stageLabel } from "./study-panel";
 
-type Conversation = { id: number; title: string | null; updatedAt: string };
+type Conversation = {
+  id: number;
+  title: string | null;
+  updatedAt: string;
+  stage: Stage | null; // 単元の学習のときだけ
+  unitTitle: string | null;
+};
 /** 返答が参照した資料の箇所。rank は返答中の [1] [2] の番号 */
 type Source = {
   rank: number;
@@ -18,6 +25,7 @@ type Turn = {
   content: string;
   status: "COMPLETED" | "INTERRUPTED" | "STREAMING";
   sources?: Source[];
+  stage?: Stage | null;
 };
 
 export default function Chat() {
@@ -28,6 +36,24 @@ export default function Chat() {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const [current, setCurrent] = useState<Conversation | null>(null);
+  const [rubric, setRubric] = useState<Rubric | null>(null);
+  const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
+  const [busyNote, setBusyNote] = useState<string | null>(null);
+
+  /** 単元の学習なら、評価基準と最新の評価を読み込む */
+  async function loadStudy(c: Conversation) {
+    setCurrent(c);
+    setRubric(null);
+    setEvaluation(null);
+    if (!c.stage) return;
+    const [r, e] = await Promise.all([
+      fetch(`/api/conversations/${c.id}/rubric`),
+      fetch(`/api/conversations/${c.id}/evaluations`),
+    ]);
+    if (r.ok) setRubric(await r.json());
+    if (e.ok) setEvaluation(((await e.json()) as Evaluation[])[0] ?? null);
+  }
 
   async function loadConversations() {
     const res = await fetch("/api/conversations");
@@ -37,8 +63,12 @@ export default function Chat() {
   async function openConversation(id: number) {
     setCurrentId(id);
     setError(null);
-    const res = await fetch(`/api/conversations/${id}/turns`);
+    const [res, conv] = await Promise.all([
+      fetch(`/api/conversations/${id}/turns`),
+      fetch(`/api/conversations/${id}`),
+    ]);
     setTurns(res.ok ? await res.json() : []);
+    if (conv.ok) await loadStudy(await conv.json());
   }
 
   useEffect(() => {
@@ -53,8 +83,65 @@ export default function Chat() {
 
   function newConversation() {
     setCurrentId(null);
+    setCurrent(null);
     setTurns([]);
     setError(null);
+  }
+
+  /** 単元の学習を始める: 会話を作り（評価基準を確定）、提示の段階を先生から始める */
+  async function startUnit(unitId: number) {
+    if (sending) return;
+    setError(null);
+    setSending(true);
+    setBusyNote("学習の準備中です（評価基準を作っています）…");
+    try {
+      const res = await apiFetch(`/api/conversations?unitId=${unitId}`, { method: "POST" });
+      if (!res.ok) throw new Error(`学習を始められませんでした（${res.status}）`);
+      const c: Conversation = await res.json();
+      setCurrentId(c.id);
+      setTurns([]);
+      await loadStudy(c);
+      setBusyNote(null);
+      await streamTurn(c.id, `/api/conversations/${c.id}/stage`, { stage: "PRESENT" }, false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyNote(null);
+      setSending(false);
+      loadConversations();
+    }
+  }
+
+  async function advance(stage: Stage) {
+    if (currentId === null || sending) return;
+    setError(null);
+    setSending(true);
+    try {
+      await streamTurn(currentId, `/api/conversations/${currentId}/stage`, { stage }, false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSending(false);
+      loadConversations();
+    }
+  }
+
+  async function evaluate() {
+    if (currentId === null || sending) return;
+    setError(null);
+    setSending(true);
+    setBusyNote("評価しています（1 分ほどかかります）…");
+    try {
+      const res = await apiFetch(`/api/conversations/${currentId}/evaluations`, { method: "POST" });
+      if (!res.ok) throw new Error(`評価に失敗しました（${res.status}）`);
+      setEvaluation(await res.json());
+      setCurrent((c) => (c ? { ...c, stage: "DONE" } : c));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyNote(null);
+      setSending(false);
+    }
   }
 
   // 最後の発話（生成中の先生の返答）だけを書き換える
@@ -68,12 +155,6 @@ export default function Chat() {
     setSending(true);
     setError(null);
     setInput("");
-    setTurns((ts) => [
-      ...ts,
-      { id: null, role: "USER", content, status: "COMPLETED" },
-      { id: null, role: "ASSISTANT", content: "", status: "STREAMING" },
-    ]);
-
     try {
       let id = currentId;
       if (id === null) {
@@ -83,17 +164,42 @@ export default function Chat() {
         setCurrentId(id);
       }
 
-      const res = await apiFetch(`/api/conversations/${id}/messages`, {
+      await streamTurn(id, `/api/conversations/${id}/messages`, { content }, true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSending(false);
+      loadConversations();
+    }
+  }
+
+  /**
+   * 先生の返答を SSE で受けて表示する。withUser なら学習者の発話も並べる（段階の始まりは先生だけ）
+   */
+  async function streamTurn(id: number, url: string, payload: object, withUser: boolean) {
+    const content = withUser ? (payload as { content: string }).content : "";
+    setTurns((ts) => [
+      ...ts,
+      ...(withUser ? [{ id: null, role: "USER" as const, content, status: "COMPLETED" as const }] : []),
+      { id: null, role: "ASSISTANT", content: "", status: "STREAMING" },
+    ]);
+    try {
+      const res = await apiFetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content }),
+        body: JSON.stringify(payload),
       });
-      if (!res.ok) throw new Error(`送信に失敗しました（${res.status}）`);
+      if (!res.ok) {
+        const detail = await res.json().catch(() => null);
+        throw new Error(detail?.detail ?? `送信に失敗しました（${res.status}）`);
+      }
 
       let finished = false;
       for await (const ev of readSse(res)) {
         const data = JSON.parse(ev.data);
-        if (ev.event === "user") {
+        if (ev.event === "stage") {
+          setCurrent((c) => (c && c.id === id ? { ...c, stage: data.stage } : c));
+        } else if (ev.event === "user") {
           setTurns((ts) =>
             ts.map((t, i) =>
               i === ts.length - 2 ? { ...t, id: data.turnId } : t,
@@ -115,17 +221,14 @@ export default function Chat() {
       updateLast((t) =>
         t.role === "ASSISTANT" ? { ...t, status: "INTERRUPTED" } : t,
       );
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setSending(false);
-      loadConversations();
+      throw e;
     }
   }
 
   return (
     <div className="flex h-[calc(100vh-56px)] min-h-0">
       <aside className="flex w-64 shrink-0 flex-col gap-4 overflow-y-auto border-r border-gray-200 p-3">
-        <Materials />
+        <Materials onStartUnit={startUnit} />
         <div>
           <h2 className="mb-2 text-xs font-semibold text-gray-500">会話</h2>
           <button
@@ -143,6 +246,7 @@ export default function Chat() {
                     c.id === currentId ? "bg-gray-100 font-medium" : ""
                   }`}
                 >
+                  {c.stage ? "📘 " : ""}
                   {c.title ?? "（無題）"}
                 </button>
               </li>
@@ -152,8 +256,19 @@ export default function Chat() {
       </aside>
 
       <section className="flex min-w-0 flex-1 flex-col">
+        {current?.stage && current.id === currentId && (
+          <StudyPanel
+            unitTitle={current.unitTitle ?? ""}
+            stage={current.stage}
+            busy={sending}
+            rubric={rubric}
+            evaluation={evaluation}
+            onNext={advance}
+            onEvaluate={evaluate}
+          />
+        )}
         <div className="flex-1 space-y-4 overflow-y-auto p-6">
-          {turns.length === 0 && (
+          {turns.length === 0 && !current?.stage && (
             <p className="text-gray-500">
               先生に、学びたいことや分からないことを話しかけてみましょう。
             </p>
@@ -164,7 +279,9 @@ export default function Chat() {
               className={t.role === "USER" ? "flex justify-end" : "flex"}
             >
               <div
-                className={`max-w-[75%] whitespace-pre-wrap rounded-2xl px-4 py-2 ${
+                id={t.id ? `turn-${t.id}` : undefined}
+                title={t.id && t.role === "USER" ? `回答 #${t.id}${t.stage ? `（${stageLabel(t.stage)}）` : ""}` : undefined}
+                className={`max-w-[75%] transition-shadow whitespace-pre-wrap rounded-2xl px-4 py-2 ${
                   t.role === "USER"
                     ? "bg-blue-600 text-white"
                     : "bg-gray-100 text-gray-900"
@@ -191,6 +308,7 @@ export default function Chat() {
               </div>
             </div>
           ))}
+          {busyNote && <p className="text-sm text-gray-500">{busyNote}</p>}
           <div ref={bottomRef} />
         </div>
 

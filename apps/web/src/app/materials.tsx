@@ -25,7 +25,7 @@ const ACCEPT = ".pdf,.md,.markdown,.txt,.html,.htm,.docx,.pptx,.xlsx,.csv";
 const MAX_BYTES = 20 * 1024 * 1024;
 
 /** 資料のアップロード・一覧・削除。先生は会話のたびにここの資料から関係する箇所を探して答える */
-export default function Materials() {
+export default function Materials({ onStartUnit }: { onStartUnit: (unitId: number) => void }) {
   const [materials, setMaterials] = useState<Material[]>([]);
   const [uploading, setUploading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -175,6 +175,12 @@ export default function Materials() {
                                 <li key={i}>{o}</li>
                               ))}
                             </ul>
+                            <button
+                              onClick={() => onStartUnit(u.id)}
+                              className="mt-1 rounded bg-blue-600 px-2 py-0.5 text-white hover:bg-blue-700"
+                            >
+                              この単元を学ぶ
+                            </button>
                           </details>
                         </li>
                       ))}
