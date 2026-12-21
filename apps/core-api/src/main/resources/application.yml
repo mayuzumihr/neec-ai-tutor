@@ -63,6 +63,8 @@ tutor:
     # 先生の声（Cloud Text-to-Speech）。一覧は texttospeech.googleapis.com/v1/voices?languageCode=ja-JP
     tts-voice: ${TTS_VOICE:ja-JP-Chirp3-HD-Kore}
     tts-speaking-rate: ${TTS_SPEAKING_RATE:1.1}
+    # 音量（dB）。Chirp3-HD はそのままだとピークが振り切れて音割れする
+    tts-volume-gain-db: ${TTS_VOLUME_GAIN_DB:-4}
   auth:
     # 利用できる Google Workspace のドメイン。このドメインのアカウントだけがログインできる（空なら制限しない）
     allowed-domain: ${ALLOWED_DOMAIN:kmt-neec.jp}

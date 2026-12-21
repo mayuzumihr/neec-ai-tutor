@@ -83,7 +83,7 @@ public class VoiceController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "読み上げは 1 回 " + SpeechText.MAX_CHARS + " 字までです");
         }
         try {
-            return ResponseEntity.ok().contentType(MediaType.parseMediaType("audio/mpeg"))
+            return ResponseEntity.ok().contentType(MediaType.parseMediaType("audio/wav"))
                     .cacheControl(CacheControl.noStore())
                     .body(synthesizer.synthesize(text));
         } catch (RuntimeException e) {

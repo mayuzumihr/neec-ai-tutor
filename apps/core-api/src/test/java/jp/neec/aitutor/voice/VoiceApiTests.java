@@ -39,7 +39,7 @@ class VoiceApiTests {
         mvc.perform(post("/api/voice/speech").with(oidcLogin()).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(body("**大事**です [1]。")))
                 .andExpect(status().isOk())
-                .andExpect(content().contentType("audio/mpeg"))
+                .andExpect(content().contentType("audio/wav"))
                 .andExpect(content().bytes(new byte[] {1, 2, 3}));
         verify(synthesizer).synthesize(eq("大事です。"));
     }
