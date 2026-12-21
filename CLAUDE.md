@@ -107,6 +107,7 @@ cd apps/web && npm run dev
 - 教員: `TeacherAccess` が `TEACHER_EMAILS` と Google の `email_verified` で判定（リクエストごと。DB に役割は持たない）。`/api/teacher/**` は SecurityConfig で教員以外 403。教員の API は相談（intent = CONSULTATION）の発言本文を返さない。CSV は BOM 付き UTF-8 で、= + - @ で始まるセルに ' を前置する
 - 読み上げ: web が返答を文の区切り（。！？ 改行。コードブロックの途中では区切らない）ごとに `POST /api/voice/speech` へ送り、届いた順に再生する。サーバーは Markdown・コード・出典番号を読み上げ用に直してから Cloud Text-to-Speech（既定 `ja-JP-Chirp3-HD-Kore`、`TTS_VOICE`）で MP3 にする。口パクは再生中の音量、読み上げオフのときは返答の流れている間だけ動かす。キャラクターはこのサービス用に描いたオリジナルの SVG（利用規約の問題を避けるため。目・口を部品に分けてあり差し替えやすい）
 - 音声入力: web が録音を 16kHz モノラル 16bit PCM WAV に変換して `POST /api/voice/transcription` へ送り、Gemini（用途 `TRANSCRIBE`、既定 LIGHT）で書き起こして入力欄に入れる（自動では送信しない）。直前の先生の発言を用語の手がかりに渡す。**無音を渡すとモデルが話していない文を作る**（実測）ので、サーバーで音量を測り（`WavAudio`）小さすぎる音声はモデルに渡さない
+- 会話モード: ブラウザがマイクの音量で話し始め（0.15 秒）・話し終わり（0.9 秒の無音）を見分け、発話ごとに書き起こして自動で送る。先生の読み上げ中は判定を厳しくして割り込みだけ拾い、拾ったら読み上げを止める。返答の生成中・書き起こし中は聞かない。単元の学習中は短い発話の「次に進みます」「評価してください」をボタンと同じ操作にする。サーバー側は通常の発言と同じ（保存・評価の根拠・資料検索は変わらない）
 - 実 LLM を呼ぶテストは `*LiveTests` で、`RUN_LLM_TESTS=true` のときだけ動く（課金されるため）
 - Hikari のプールは 5、Cloud Run の max-instances は 2（VM の DB 接続数を抑える）
 
@@ -138,7 +139,8 @@ cd apps/web && npm run dev
 4. **フェーズ 4: キャラクター（スプライト＋口パク・まばたき）と音声（STT → LLM → TTS、口頭試問はリアルタイム型も検討）** ← 進行中
    - ~~キャラクター表示（口パク・まばたき）と返答の読み上げ（TTS）~~ 済（`web/src/app/character.tsx`、`web/src/lib/speaker.ts`、`voice/`）
    - ~~音声入力（STT）~~ 済（`web/src/lib/recorder.ts`、`voice/Transcriber`）
-   - 口頭試問（リアルタイム型）
+   - ~~会話モード（ボタンを押さずに声だけで会話）~~ 済（`web/src/lib/listener.ts`）
+   - 口頭試問（リアルタイム型。Gemini Live API など。今の会話モードは 1 往復 4〜5 秒）
 5. フェーズ 5: Web 検索、画像生成のキャッシュ共有、コスト最適化、Live2D/VRM
 6. フェーズ 6: 運用（コスト監視、利用上限、プロンプト A/B）
 

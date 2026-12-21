@@ -18,6 +18,7 @@ export class Speaker {
   private generation = 0;
   private text = "";
   private spoken = 0;
+  private muted = false;
 
   /** ブラウザの自動再生の制限を外す。クリックなど利用者の操作の中で呼ぶ */
   unlock() {
@@ -35,6 +36,13 @@ export class Speaker {
     this.stop();
     this.text = "";
     this.spoken = 0;
+    this.muted = false;
+  }
+
+  /** 学習者が話し始めた（割り込み）。この返答の残りは読み上げない */
+  interrupt() {
+    this.stop();
+    this.muted = true;
   }
 
   /** 返答の断片を足す。文の区切りまで届いた分から読み上げる */
@@ -57,6 +65,7 @@ export class Speaker {
   }
 
   private flush(final: boolean) {
+    if (this.muted) return;
     const rest = this.text.slice(this.spoken);
     let cut = final ? rest.length : 0;
     if (!final) {

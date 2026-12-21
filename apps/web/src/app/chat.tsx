@@ -4,9 +4,10 @@ import { apiFetch } from "@/lib/api";
 import { readSse } from "@/lib/sse";
 import { Speaker } from "@/lib/speaker";
 import { VoiceRecorder } from "@/lib/recorder";
+import { VoiceActivityListener } from "@/lib/listener";
 import Character from "./character";
 import Materials from "./materials";
-import StudyPanel, { type Evaluation, type Rubric, type Stage, stageLabel } from "./study-panel";
+import StudyPanel, { type Evaluation, type Rubric, type Stage, nextStage, stageLabel } from "./study-panel";
 
 type Conversation = {
   id: number;
@@ -99,6 +100,119 @@ export default function Chat() {
     },
     [],
   );
+
+  // 会話モード: 話し始め・話し終わりを音量で見分け、書き起こして自動で送る。先生が話し終えたらまた聞く。
+  // 先生の読み上げ中に話し始めたら読み上げを止める（割り込み）
+  const listenerRef = useRef<VoiceActivityListener | null>(null);
+  const [convOn, setConvOn] = useState(false);
+  const [convPhase, setConvPhase] = useState<"listening" | "hearing" | "transcribing">("listening");
+  const [micLevel, setMicLevel] = useState(0);
+  const pendingRef = useRef<string | null>(null);
+
+  async function toggleConversation() {
+    if (convOn) {
+      listenerRef.current?.stop();
+      listenerRef.current = null;
+      setConvOn(false);
+      return;
+    }
+    setError(null);
+    // 会話モードは読み上げが前提
+    if (!ttsOn) toggleTts();
+    else speaker().unlock();
+    const listener = new VoiceActivityListener();
+    listener.onLevel = setMicLevel;
+    listener.onSpeechStart = () => utteranceHandlers.current.start();
+    listener.onUtterance = (wav) => void utteranceHandlers.current.end(wav);
+    try {
+      await listener.start();
+    } catch {
+      setError("マイクを使えませんでした。ブラウザのアドレスバーからマイクの使用を許可してください。");
+      return;
+    }
+    listenerRef.current = listener;
+    setConvPhase("listening");
+    setConvOn(true);
+  }
+
+  /** 声での操作（単元の学習中だけ）。短い発話が「次に進みます」「評価してください」なら、ボタンと同じことをする */
+  function voiceCommand(text: string): boolean {
+    if (!current?.stage) return false;
+    const t = text.replace(/[。、，．！!？?\s]/g, "");
+    if (t.length > 20) return false;
+    const next = nextStage(current.stage);
+    if (next && /(次|つぎ)(の段階)?(へ|に)?(進|すす)|先に進/.test(t)) {
+      void advance(next);
+      return true;
+    }
+    if ((current.stage === "CHECK" || current.stage === "DONE") && /評価(して|する|を?お願い)/.test(t)) {
+      void evaluate();
+      return true;
+    }
+    return false;
+  }
+
+  async function onUtterance(wav: Blob) {
+    setConvPhase("transcribing");
+    try {
+      const form = new FormData();
+      form.append("audio", wav, "voice.wav");
+      const lastTutor = [...turns].reverse().find((t) => t.role === "ASSISTANT")?.content;
+      if (lastTutor) form.append("context", lastTutor.slice(-500));
+      const res = await apiFetch("/api/voice/transcription", { method: "POST", body: form });
+      if (!res.ok) throw new Error(`書き起こしに失敗しました（${res.status}）`);
+      const { text } = (await res.json()) as { text: string; silent: boolean };
+      if (!text) return; // 物音などは黙って捨てる
+      if (voiceCommand(text)) return;
+      // 先生の返答の生成中に割り込んだ発話は、生成が終わってから送る
+      if (sending) pendingRef.current = text;
+      else void send(text);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setConvPhase("listening");
+    }
+  }
+
+  // リスナーのコールバックから、いつも最新の状態を見る関数を呼ぶ
+  const utteranceHandlers = useRef<{ start: () => void; end: (wav: Blob) => Promise<void> }>({
+    start: () => {},
+    end: async () => {},
+  });
+  useEffect(() => {
+    utteranceHandlers.current = {
+      start: () => {
+        if (speakerRef.current && speaking) speakerRef.current.interrupt();
+        setConvPhase("hearing");
+      },
+      end: onUtterance,
+    };
+  });
+  // 先生の返答の生成中（読み上げ前）と書き起こし中は聞かない。読み上げ中は割り込みだけ拾う
+  useEffect(() => {
+    listenerRef.current?.setMode(
+      convPhase === "transcribing" || (sending && !speaking) ? "paused" : speaking ? "speaking" : "listening",
+    );
+  }, [convPhase, sending, speaking]);
+  useEffect(() => {
+    if (sending || !pendingRef.current) return;
+    const text = pendingRef.current;
+    pendingRef.current = null;
+    void send(text);
+  });
+  useEffect(() => () => listenerRef.current?.stop(), []);
+
+  const convStatus = !convOn
+    ? ""
+    : convPhase === "hearing"
+      ? "聞いています…"
+      : convPhase === "transcribing"
+        ? "聞き取っています…"
+        : speaking
+          ? "話しています（話しかけると止まります）"
+          : sending
+            ? "考えています…"
+            : "どうぞ話してください";
 
   async function startRecording() {
     setError(null);
@@ -241,6 +355,12 @@ export default function Chat() {
       const res = await apiFetch(`/api/conversations/${currentId}/evaluations`, { method: "POST" });
       if (!res.ok) throw new Error(`評価に失敗しました（${res.status}）`);
       setEvaluation(await res.json());
+      if (convOn) {
+        const v = speaker();
+        v.begin();
+        v.push("評価が終わりました。画面で結果を確認してください。分からなかったところを、一緒に振り返りましょう。");
+        v.end();
+      }
       setCurrent((c) => (c ? { ...c, stage: "DONE" } : c));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -255,13 +375,14 @@ export default function Chat() {
     setTurns((ts) => [...ts.slice(0, -1), f(ts[ts.length - 1])]);
   }
 
-  async function send() {
-    const content = input.trim();
+  /** text を渡すと入力欄ではなくその文を送る（会話モード） */
+  async function send(text?: string) {
+    const content = (text ?? input).trim();
     if (!content || sending) return;
     if (ttsOn) speaker().unlock();
     setSending(true);
     setError(null);
-    setInput("");
+    if (text === undefined) setInput("");
     try {
       let id = currentId;
       if (id === null) {
@@ -424,6 +545,19 @@ export default function Chat() {
         </div>
 
         {error && <p className="px-6 pb-2 text-sm text-red-600">{error}</p>}
+        {convOn && (
+          <p className="flex items-center gap-2 px-6 pb-2 text-sm text-green-800">
+            <span
+              className="inline-block h-2 rounded bg-green-500 transition-all"
+              style={{ width: `${8 + micLevel * 60}px` }}
+              aria-hidden
+            />
+            {convStatus}
+            {current?.stage && (
+              <span className="text-xs text-gray-500">（「次に進みます」「評価してください」と言っても操作できます）</span>
+            )}
+          </p>
+        )}
 
         <form
           className="flex gap-2 border-t border-gray-200 p-4"
@@ -434,8 +568,19 @@ export default function Chat() {
         >
           <button
             type="button"
+            onClick={toggleConversation}
+            title="ボタンを押さずに、声だけで会話する"
+            aria-pressed={convOn}
+            className={`shrink-0 rounded-md border px-3 py-2 text-sm ${
+              convOn ? "border-green-600 bg-green-50 text-green-800" : "border-gray-300 hover:bg-gray-50"
+            }`}
+          >
+            {convOn ? "🗣 会話中（終了）" : "🗣 会話モード"}
+          </button>
+          <button
+            type="button"
             onClick={() => (mic === "recording" ? stopRecording() : startRecording())}
-            disabled={mic === "transcribing" || sending}
+            disabled={mic === "transcribing" || sending || convOn}
             title={mic === "recording" ? "押して録音を終える" : "押して話す（最長 1 分）"}
             aria-label={mic === "recording" ? "録音を終える" : "音声で入力する"}
             className={`shrink-0 rounded-md border px-3 py-2 text-sm disabled:opacity-40 ${
@@ -483,7 +628,7 @@ export default function Chat() {
       <aside className="hidden w-56 shrink-0 flex-col items-center gap-3 border-l border-gray-200 p-4 lg:flex">
         <Character mouth={mouth} thinking={streaming && !last?.content} />
         <p className="h-4 text-xs text-gray-500">
-          {speaking ? "話しています…" : streaming ? (last?.content ? "" : "考えています…") : ""}
+          {convOn ? convStatus : speaking ? "話しています…" : streaming ? (last?.content ? "" : "考えています…") : ""}
         </p>
         <button
           onClick={toggleTts}

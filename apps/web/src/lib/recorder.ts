@@ -62,8 +62,11 @@ async function toWav(blob: Blob): Promise<Blob> {
   source.buffer = decoded;
   source.connect(offline.destination);
   source.start();
-  const samples = (await offline.startRendering()).getChannelData(0);
+  return pcmToWav((await offline.startRendering()).getChannelData(0));
+}
 
+/** 16kHz モノラルの音声（-1〜1）を 16bit PCM WAV にする */
+export function pcmToWav(samples: Float32Array): Blob {
   const view = new DataView(new ArrayBuffer(44 + samples.length * 2));
   const ascii = (offset: number, s: string) => [...s].forEach((c, i) => view.setUint8(offset + i, c.charCodeAt(0)));
   ascii(0, "RIFF");
