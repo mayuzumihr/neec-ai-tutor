@@ -82,6 +82,8 @@ cd apps/web && npm run dev
 - Dockerfile の RUN を複数行に分けるときは、行末の `\` を忘れない・途中に空行やコメントを入れない
 - ベースイメージは `:ubuntu` ではなく `:noble` に固定（26.04 では apt-key がなく、gcloud の feature が壊れた）
 - サービスアカウント ID は 6〜30 文字
+- Google ログインの OAuth 同意画面は「内部」（組織 `g.neec.ac.jp` の利用者だけ）。別ドメインのアカウントで入るには、同じ Workspace に属するか、同意画面を「外部」にしてテストユーザーに登録する必要がある（gcloud では変更できず、Cloud Console の Google Auth Platform で行う）
+- テスト用アカウントは `kmt-neec.jp`（教員 1・学生 3。アドレスは書かない）。教員の一覧（Secret `teacher-emails`）はテスト用の教員だけ
 - 未ログインの `/api/**` は 401 を返す（リダイレクトしない）
 - CSRF は `csrf.spa()`（XSRF-TOKEN Cookie → X-XSRF-TOKEN ヘッダー）。web の更新系リクエストは必ず `src/lib/api.ts` の `apiFetch` を通す。ログアウトは `POST /logout` で 204
 - Hibernate は `ddl-auto: validate`。スキーマ変更は必ず Flyway の新しいマイグレーション（V2__...）で行う
