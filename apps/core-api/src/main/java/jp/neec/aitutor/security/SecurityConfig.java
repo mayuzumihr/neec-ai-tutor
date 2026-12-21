@@ -6,6 +6,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
+import org.springframework.security.web.authentication.logout.HttpStatusReturningLogoutSuccessHandler;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 
 /**
@@ -20,12 +21,16 @@ public class SecurityConfig {
 
         http
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/actuator/health", "/error").permitAll()
+                .requestMatchers("/actuator/health", "/error", "/api/csrf").permitAll()
                 .anyRequest().authenticated())
             .oauth2Login(oauth -> oauth
                 .userInfoEndpoint(ui -> ui.oidcUserService(loginUserService))
                 .defaultSuccessUrl("/", true))
-            .logout(logout -> logout.logoutSuccessUrl("/"))
+            // SPA 向け CSRF: トークンを XSRF-TOKEN Cookie（JS から読める）で渡し、
+            // フロントは更新系リクエストに X-XSRF-TOKEN ヘッダーで付けて送る
+            .csrf(csrf -> csrf.spa())
+            // POST /logout（CSRF トークン必須）。fetch で呼ぶのでリダイレクトせず 204 を返す
+            .logout(logout -> logout.logoutSuccessHandler(new HttpStatusReturningLogoutSuccessHandler(HttpStatus.NO_CONTENT)))
             // /api/** は未ログイン時にログイン画面へリダイレクトせず 401 を返す（フロントが判定する）
             .exceptionHandling(ex -> ex
                 .defaultAuthenticationEntryPointFor(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED), api));

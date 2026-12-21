@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { logout } from "@/lib/api";
 
 type Me = { id: number; email: string; displayName: string; role: string };
 
@@ -19,7 +20,10 @@ export default function Home() {
   return (
     <main style={{ padding: 32 }}>
       {me ? (
-        <p>こんにちは、{me.displayName} さん（{me.email} / {me.role}）</p>
+        <>
+          <p>こんにちは、{me.displayName} さん（{me.email} / {me.role}）</p>
+          <button onClick={() => logout().then(() => setMe(null))}>ログアウト</button>
+        </>
       ) : (
         <a href="/oauth2/authorization/google">Google でログイン</a>
       )}

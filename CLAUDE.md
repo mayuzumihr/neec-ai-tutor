@@ -81,14 +81,15 @@ cd apps/web && npm run dev
 - Dockerfile の RUN を複数行に分けるときは、行末の `\` を忘れない・途中に空行やコメントを入れない
 - ベースイメージは `:ubuntu` ではなく `:noble` に固定（26.04 では apt-key がなく、gcloud の feature が壊れた）
 - サービスアカウント ID は 6〜30 文字
-- 未ログインの `/api/**` は 401 を返す（リダイレクトしない）。ログアウトは CSRF 対応が必要なので未実装
+- 未ログインの `/api/**` は 401 を返す（リダイレクトしない）
+- CSRF は `csrf.spa()`（XSRF-TOKEN Cookie → X-XSRF-TOKEN ヘッダー）。web の更新系リクエストは必ず `src/lib/api.ts` の `apiFetch` を通す。ログアウトは `POST /logout` で 204
 - Hibernate は `ddl-auto: validate`。スキーマ変更は必ず Flyway の新しいマイグレーション（V2__...）で行う
 - Hikari のプールは 5、Cloud Run の max-instances は 2（VM の DB 接続数を抑える）
 
 ## ロードマップ
 
 1. **フェーズ 1: テキスト対話 MVP** ← 次
-   - ログアウト（Spring Security の CSRF を SPA 向けに設定）
+   - ~~ログアウト（Spring Security の CSRF を SPA 向けに設定）~~ 済
    - Spring AI で Vertex AI（Gemini）に接続。ローカルは ADC
    - 先生役との対話を SSE でストリーミング表示、会話を DB に保存
    - LLM ルーター（軽量 / 標準 / 高性能をモデル設定で切り替え）。Spring AI の `ChatModel` 抽象に乗せ、プロバイダ（Gemini / Vertex AI Model Garden 経由の Claude 等）を差し替え可能にする
