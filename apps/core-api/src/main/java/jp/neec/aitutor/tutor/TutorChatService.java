@@ -2,6 +2,8 @@ package jp.neec.aitutor.tutor;
 
 import java.util.List;
 import jp.neec.aitutor.conversation.ConversationTurn;
+import jp.neec.aitutor.llm.LlmPurpose;
+import jp.neec.aitutor.llm.LlmRouter;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -25,8 +27,8 @@ public class TutorChatService {
 
     private final ChatClient chatClient;
 
-    public TutorChatService(ChatClient.Builder builder) {
-        this.chatClient = builder.defaultSystem(SYSTEM_PROMPT).build();
+    public TutorChatService(LlmRouter router) {
+        this.chatClient = router.clientBuilder(LlmPurpose.TUTOR_CHAT).defaultSystem(SYSTEM_PROMPT).build();
     }
 
     /** 履歴なしの 1 往復（動作確認用） */

@@ -85,7 +85,9 @@ cd apps/web && npm run dev
 - CSRF は `csrf.spa()`（XSRF-TOKEN Cookie → X-XSRF-TOKEN ヘッダー）。web の更新系リクエストは必ず `src/lib/api.ts` の `apiFetch` を通す。ログアウトは `POST /logout` で 204
 - Hibernate は `ddl-auto: validate`。スキーマ変更は必ず Flyway の新しいマイグレーション（V2__...）で行う
 - LLM は Spring AI 2.1 の `spring-ai-starter-model-google-genai`（Vertex AI モード）。旧 `vertex-ai-gemini` モジュールは 2.x で廃止。モデル名は `spring.ai.google.genai.chat.model`（`chat.options.model` は非推奨）
-- Vertex AI の location は `global`（`asia-northeast1` では新しいモデルの多くが NOT_FOUND）。モデルは環境変数 `AI_MODEL_STANDARD`（既定 `gemini-3.8-flash`）
+- Vertex AI の location は `global`（`asia-northeast1` では新しいモデルの多くが NOT_FOUND）
+- LLM は必ず `LlmRouter.clientBuilder(LlmPurpose.X)` から使う（`ChatClient.Builder` を直接注入しない）。用途 → 階層（LIGHT/STANDARD/PREMIUM）→ プロバイダ・モデルは `tutor.llm.*`。環境変数 `AI_MODEL_{LIGHT,STANDARD,PREMIUM}`・`AI_TIER_<用途>`・`AI_THINKING_LEVEL*` で切り替える。既定は LIGHT `gemini-3.5-flash-lite` / STANDARD `gemini-3.8-flash` / PREMIUM `gemini-4-neon`
+- 新しい LLM サービスは `LlmProvider` の実装 Bean を足し、`AI_PROVIDER_<階層>` でその id を指定する。設定の誤り（未登録プロバイダ・階層の欠落）は起動時に失敗する
 - Gemini 3 系は思考トークン（出力として課金）を大量に使う。対話は `thinking-level: LOW`（`AI_THINKING_LEVEL`）。`conversation_turn.output_tokens` は思考込み（合計 − 入力）
 - 対話 API は SSE（イベント `user` → `delta`×n → `done`、失敗時 `error`）。POST なので web は `EventSource` ではなく `src/lib/sse.ts` で fetch の本文を読む。返答が途中で切れても `INTERRUPTED` として保存する
 - 一度どこかに適用したマイグレーションは編集しない（Flyway の checksum 検証で起動失敗する）。ローカル DB は `psql -h db -U tutor -d tutor`（`DB_PASSWORD` は環境変数にある）。テストもこのローカル DB に書き込む
@@ -98,7 +100,7 @@ cd apps/web && npm run dev
    - ~~ログアウト（Spring Security の CSRF を SPA 向けに設定）~~ 済
    - ~~Spring AI で Vertex AI（Gemini）に接続。ローカルは ADC~~ 済（`tutor/TutorChatService`、1 往復のみ）
    - ~~先生役との対話を SSE でストリーミング表示、会話を DB に保存~~ 済（`POST /api/conversations/{id}/messages`、V2）
-   - LLM ルーター（軽量 / 標準 / 高性能をモデル設定で切り替え）。Spring AI の `ChatModel` 抽象に乗せ、プロバイダ（Gemini / Vertex AI Model Garden 経由の Claude 等）を差し替え可能にする
+   - ~~LLM ルーター（軽量 / 標準 / 高性能をモデル設定で切り替え）~~ 済（`llm/LlmRouter`）。Spring AI の `ChatModel` 抽象に乗せ、プロバイダ（Gemini / Vertex AI Model Garden 経由の Claude 等）を差し替え可能にする
    - 雑談ガード（軽量モデルで発話を分類し、脱線が続けば学習へ戻す）
    - `/evals` にプロンプトの回帰テストを置き始める
 2. フェーズ 2: RAG（資料アップロード → 解析 → チャンク → 埋め込み → pgvector、出典表示、単元構成の自動生成）

@@ -41,9 +41,30 @@ spring:
         # global は新しいモデルが最も早く・広く使える（asia-northeast1 では未提供のモデルが多い）
         location: ${VERTEX_AI_LOCATION:global}
         chat:
+          # 既定モデル（実際に使うモデルは下の tutor.llm で用途ごとに決まる）
           model: ${AI_MODEL_STANDARD:gemini-3.8-flash}
-          # 思考トークンは出力として課金される。対話は LOW で十分（既定だと本文の 5 倍以上を思考に使った）
-          thinking-level: ${AI_THINKING_LEVEL:LOW}
+
+# LLM ルーター: 用途 → 階層 → プロバイダ・モデル。環境変数だけで切り替えられる
+# thinking-level は Gemini の思考量（MINIMAL/LOW/MEDIUM/HIGH、空ならモデルの既定）。思考トークンは出力として課金される
+tutor:
+  llm:
+    tiers:
+      light:
+        provider: ${AI_PROVIDER_LIGHT:google-genai}
+        model: ${AI_MODEL_LIGHT:gemini-3.5-flash-lite}
+        thinking-level: ${AI_THINKING_LEVEL_LIGHT:MINIMAL}
+      standard:
+        provider: ${AI_PROVIDER_STANDARD:google-genai}
+        model: ${AI_MODEL_STANDARD:gemini-3.8-flash}
+        thinking-level: ${AI_THINKING_LEVEL:LOW}   # 既定だと本文の 5 倍以上を思考に使った
+      premium:
+        provider: ${AI_PROVIDER_PREMIUM:google-genai}
+        model: ${AI_MODEL_PREMIUM:gemini-4-neon}
+        thinking-level: ${AI_THINKING_LEVEL_PREMIUM:}
+    purposes:
+      tutor-chat: ${AI_TIER_TUTOR_CHAT:standard}
+      intent-classify: ${AI_TIER_INTENT_CLASSIFY:light}
+      grading: ${AI_TIER_GRADING:premium}
 
 management:
   endpoints:
