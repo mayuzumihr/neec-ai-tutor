@@ -105,6 +105,7 @@ cd apps/web && npm run dev
 - 単元の学習: 会話に `stage`（PRESENT→LECTURE→EXERCISE→CHECK→DONE）と開始時の単元の写し `unit_snapshot`・`rubric_id` を持つ。段階は学習者のボタンで 1 つずつ進み（`POST /api/conversations/{id}/stage`、先生が先に話す。合図の文は保存しない）、DONE は評価でだけ進む。段階ごとの指示は `tutor/StudyPrompts`。発話には `conversation_turn.stage` を残す
 - 評価: ルーブリックは学習開始時に確定（`RubricService.ensure`。学習目標が同じなら最新版を使い回す）。採点は `Grader`（用途 GRADING、既定 PREMIUM）。根拠はこの会話の学習者の発言だけで、根拠のない到達度は捨てて「評価なし」にする（`Grader.sanitize`）。相談はフィードバックにだけ使い、使った相談の ID を `evaluation.feedback_turn_ids` に残す
 - 教員: `TeacherAccess` が `TEACHER_EMAILS` と Google の `email_verified` で判定（リクエストごと。DB に役割は持たない）。`/api/teacher/**` は SecurityConfig で教員以外 403。教員の API は相談（intent = CONSULTATION）の発言本文を返さない。CSV は BOM 付き UTF-8 で、= + - @ で始まるセルに ' を前置する
+- 読み上げ: web が返答を文の区切り（。！？ 改行。コードブロックの途中では区切らない）ごとに `POST /api/voice/speech` へ送り、届いた順に再生する。サーバーは Markdown・コード・出典番号を読み上げ用に直してから Cloud Text-to-Speech（既定 `ja-JP-Chirp3-HD-Kore`、`TTS_VOICE`）で MP3 にする。口パクは再生中の音量、読み上げオフのときは返答の流れている間だけ動かす。キャラクターはこのサービス用に描いたオリジナルの SVG（利用規約の問題を避けるため。目・口を部品に分けてあり差し替えやすい）
 - 実 LLM を呼ぶテストは `*LiveTests` で、`RUN_LLM_TESTS=true` のときだけ動く（課金されるため）
 - Hikari のプールは 5、Cloud Run の max-instances は 2（VM の DB 接続数を抑える）
 
@@ -133,7 +134,10 @@ cd apps/web && npm run dev
    - ~~採点の回帰テスト~~ 済（`evals/grading.yaml`）
    - 評価のフィードバックには、学習中の発話だけでなく相談（`intent = CONSULTATION`：学習の悩み・やる気・人生相談など）の内容も反映する（学習者の状況を踏まえた助言にするため）。相談は雑談ガードの連続回数に数えない（相談中に学習へ戻すと害が大きいため。2026-12-21 決定）
    - 評価基準は全学習者で同一でなくてよい。ルーブリックは学習者・単元ごとに持ち、版管理して、評価結果には使用したルーブリックの版を記録する
-4. フェーズ 4: キャラクター（スプライト＋口パク・まばたき）と音声（STT → LLM → TTS、口頭試問はリアルタイム型も検討）
+4. **フェーズ 4: キャラクター（スプライト＋口パク・まばたき）と音声（STT → LLM → TTS、口頭試問はリアルタイム型も検討）** ← 進行中
+   - ~~キャラクター表示（口パク・まばたき）と返答の読み上げ（TTS）~~ 済（`web/src/app/character.tsx`、`web/src/lib/speaker.ts`、`voice/`）
+   - 音声入力（STT）
+   - 口頭試問（リアルタイム型）
 5. フェーズ 5: Web 検索、画像生成のキャッシュ共有、コスト最適化、Live2D/VRM
 6. フェーズ 6: 運用（コスト監視、利用上限、プロンプト A/B）
 

@@ -59,6 +59,10 @@ spring:
 # LLM ルーター: 用途 → 階層 → プロバイダ・モデル。環境変数だけで切り替えられる
 # thinking-level は Gemini の思考量（MINIMAL/LOW/MEDIUM/HIGH、空ならモデルの既定）。思考トークンは出力として課金される
 tutor:
+  voice:
+    # 先生の声（Cloud Text-to-Speech）。一覧は texttospeech.googleapis.com/v1/voices?languageCode=ja-JP
+    tts-voice: ${TTS_VOICE:ja-JP-Chirp3-HD-Kore}
+    tts-speaking-rate: ${TTS_SPEAKING_RATE:1.1}
   auth:
     # 利用できる Google Workspace のドメイン。このドメインのアカウントだけがログインできる（空なら制限しない）
     allowed-domain: ${ALLOWED_DOMAIN:kmt-neec.jp}

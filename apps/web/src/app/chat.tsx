@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { readSse } from "@/lib/sse";
+import { Speaker } from "@/lib/speaker";
+import Character from "./character";
 import Materials from "./materials";
 import StudyPanel, { type Evaluation, type Rubric, type Stage, stageLabel } from "./study-panel";
 
@@ -40,6 +42,42 @@ export default function Chat() {
   const [rubric, setRubric] = useState<Rubric | null>(null);
   const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
   const [busyNote, setBusyNote] = useState<string | null>(null);
+
+  // 読み上げと口パク
+  const speakerRef = useRef<Speaker | null>(null);
+  const [ttsOn, setTtsOn] = useState(() => localStorage.getItem("ttsOn") === "true");
+  const [level, setLevel] = useState(0);
+  const [speaking, setSpeaking] = useState(false);
+  const [fakeLevel, setFakeLevel] = useState(0);
+  function speaker() {
+    if (!speakerRef.current) {
+      const s = new Speaker();
+      s.onLevel = setLevel;
+      s.onSpeakingChange = setSpeaking;
+      speakerRef.current = s;
+    }
+    speakerRef.current.enabled = ttsOn;
+    return speakerRef.current;
+  }
+  function toggleTts() {
+    const next = !ttsOn;
+    setTtsOn(next);
+    localStorage.setItem("ttsOn", String(next));
+    const s = speaker();
+    s.enabled = next;
+    if (next) s.unlock();
+    else s.stop();
+  }
+  const last = turns[turns.length - 1];
+  const streaming = sending && last?.role === "ASSISTANT" && last.status === "STREAMING";
+  // 読み上げていないときは、返答が流れている間だけ口を動かす
+  useEffect(() => {
+    if (!streaming || speaking) return;
+    const timer = setInterval(() => setFakeLevel(Math.random() < 0.3 ? 0 : Math.random() * 0.7), 110);
+    return () => clearInterval(timer);
+  }, [streaming, speaking]);
+  const mouth = speaking ? level : streaming && last?.content ? fakeLevel : 0;
+  useEffect(() => () => speakerRef.current?.stop(), []);
 
   /** 単元の学習なら、評価基準と最新の評価を読み込む */
   async function loadStudy(c: Conversation) {
@@ -91,6 +129,7 @@ export default function Chat() {
   /** 単元の学習を始める: 会話を作り（評価基準を確定）、提示の段階を先生から始める */
   async function startUnit(unitId: number) {
     if (sending) return;
+    if (ttsOn) speaker().unlock();
     setError(null);
     setSending(true);
     setBusyNote("学習の準備中です（評価基準を作っています）…");
@@ -114,6 +153,7 @@ export default function Chat() {
 
   async function advance(stage: Stage) {
     if (currentId === null || sending) return;
+    if (ttsOn) speaker().unlock();
     setError(null);
     setSending(true);
     try {
@@ -152,6 +192,7 @@ export default function Chat() {
   async function send() {
     const content = input.trim();
     if (!content || sending) return;
+    if (ttsOn) speaker().unlock();
     setSending(true);
     setError(null);
     setInput("");
@@ -183,6 +224,8 @@ export default function Chat() {
       ...(withUser ? [{ id: null, role: "USER" as const, content, status: "COMPLETED" as const }] : []),
       { id: null, role: "ASSISTANT", content: "", status: "STREAMING" },
     ]);
+    const voice = speaker();
+    voice.begin();
     try {
       const res = await apiFetch(url, {
         method: "POST",
@@ -209,8 +252,10 @@ export default function Chat() {
           updateLast((t) => ({ ...t, sources: data.sources }));
         } else if (ev.event === "delta") {
           updateLast((t) => ({ ...t, content: t.content + data.text }));
+          voice.push(data.text);
         } else if (ev.event === "done") {
           updateLast((t) => ({ ...t, id: data.turnId, status: "COMPLETED" }));
+          voice.end();
           finished = true;
         } else if (ev.event === "error") {
           throw new Error(data.message);
@@ -349,6 +394,28 @@ export default function Chat() {
           </button>
         </form>
       </section>
+
+      <aside className="hidden w-56 shrink-0 flex-col items-center gap-3 border-l border-gray-200 p-4 lg:flex">
+        <Character mouth={mouth} thinking={streaming && !last?.content} />
+        <p className="h-4 text-xs text-gray-500">
+          {speaking ? "話しています…" : streaming ? (last?.content ? "" : "考えています…") : ""}
+        </p>
+        <button
+          onClick={toggleTts}
+          className="w-full rounded-md border border-gray-300 px-3 py-1.5 text-sm hover:bg-gray-50"
+          aria-pressed={ttsOn}
+        >
+          {ttsOn ? "🔊 読み上げ オン" : "🔇 読み上げ オフ"}
+        </button>
+        {speaking && (
+          <button
+            onClick={() => speaker().stop()}
+            className="w-full rounded-md border border-gray-300 px-3 py-1.5 text-sm hover:bg-gray-50"
+          >
+            ⏹ 読み上げを止める
+          </button>
+        )}
+      </aside>
     </div>
   );
 }
