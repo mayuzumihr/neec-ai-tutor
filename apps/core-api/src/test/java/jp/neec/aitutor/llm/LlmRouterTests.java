@@ -50,6 +50,7 @@ class LlmRouterTests {
         m.put("tutor.llm.purposes.tutor-chat", "standard");
         m.put("tutor.llm.purposes.intent-classify", "light");
         m.put("tutor.llm.purposes.grading", "premium");
+        m.put("tutor.llm.purposes.unit-plan", "standard");
         return m;
     }
 

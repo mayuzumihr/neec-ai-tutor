@@ -39,6 +39,19 @@ public class ChunkRepository {
         jdbc.update("DELETE FROM material_chunk WHERE material_id = ?", materialId);
     }
 
+    /** チャンクの見出し（番号・ページ・冒頭）。単元構成を作るときに資料の全体像として渡す */
+    public record ChunkHead(int chunkIndex, Integer pageNumber, String head) {
+    }
+
+    public List<ChunkHead> heads(long materialId, int headChars) {
+        return jdbc.query("""
+                        SELECT chunk_index, page_number, left(content, ?) FROM material_chunk
+                        WHERE material_id = ? ORDER BY chunk_index
+                        """,
+                (rs, i) -> new ChunkHead(rs.getInt(1), (Integer) rs.getObject(2), rs.getString(3)),
+                headChars, materialId);
+    }
+
     /** 検索できる資料があるか（無ければ埋め込みの呼び出しを省く） */
     public boolean hasReadyMaterial(long userId) {
         return Boolean.TRUE.equals(jdbc.queryForObject(

@@ -11,6 +11,16 @@ type Material = {
   chunkCount: number | null;
 };
 
+type Unit = {
+  id: number;
+  position: number;
+  title: string;
+  summary: string;
+  objectives: string[];
+  pageFrom: number | null;
+  pageTo: number | null;
+};
+
 const ACCEPT = ".pdf,.md,.markdown,.txt,.html,.htm,.docx,.pptx,.xlsx,.csv";
 const MAX_BYTES = 20 * 1024 * 1024;
 
@@ -20,6 +30,34 @@ export default function Materials() {
   const [uploading, setUploading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const [openId, setOpenId] = useState<number | null>(null);
+  const [units, setUnits] = useState<Unit[] | null>(null);
+  const [planning, setPlanning] = useState(false);
+
+  async function toggle(m: Material) {
+    if (openId === m.id) {
+      setOpenId(null);
+      return;
+    }
+    setOpenId(m.id);
+    setUnits(null);
+    const res = await fetch(`/api/materials/${m.id}/units`);
+    setUnits(res.ok ? await res.json() : []);
+  }
+
+  async function plan(m: Material) {
+    setError(null);
+    setPlanning(true);
+    try {
+      const res = await apiFetch(`/api/materials/${m.id}/units`, { method: "POST" });
+      if (!res.ok) throw new Error(`${m.filename}: 単元構成を作れませんでした（${res.status}）`);
+      setUnits(await res.json());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPlanning(false);
+    }
+  }
 
   useEffect(() => {
     fetch("/api/materials")
@@ -88,11 +126,17 @@ export default function Materials() {
       )}
       <ul className="space-y-1">
         {materials.map((m) => (
-          <li key={m.id} className="group flex items-center gap-1 text-xs">
-            <span className="flex-1 truncate" title={m.error ?? m.filename}>
+          <li key={m.id} className="text-xs">
+            <div className="group flex items-center gap-1">
+            <button
+              onClick={() => m.status === "READY" && toggle(m)}
+              className="flex-1 truncate text-left hover:underline"
+              title={m.error ?? m.filename}
+            >
+              {m.status === "READY" ? (openId === m.id ? "▾ " : "▸ ") : ""}
               {m.status === "FAILED" ? "⚠ " : ""}
               {m.filename}
-            </span>
+            </button>
             <span className="shrink-0 text-gray-400">
               {m.status === "READY" ? (m.pageCount ? `${m.pageCount}p` : "") : m.status === "FAILED" ? "失敗" : "処理中"}
             </span>
@@ -103,6 +147,51 @@ export default function Materials() {
             >
               ×
             </button>
+            </div>
+            {openId === m.id && (
+              <div className="mt-1 mb-2 ml-3 border-l border-gray-200 pl-2">
+                {units === null ? (
+                  <p className="text-gray-400">読み込み中…</p>
+                ) : (
+                  <>
+                    {units.length === 0 && !planning && <p className="mb-1 text-gray-400">単元構成はまだありません。</p>}
+                    <ol className="space-y-1">
+                      {units.map((u) => (
+                        <li key={u.id}>
+                          <details>
+                            <summary className="cursor-pointer">
+                              {u.position}. {u.title}
+                              {u.pageFrom ? (
+                                <span className="text-gray-400">
+                                  {" "}
+                                  p.{u.pageFrom}
+                                  {u.pageTo !== u.pageFrom ? `–${u.pageTo}` : ""}
+                                </span>
+                              ) : null}
+                            </summary>
+                            <p className="mt-1 text-gray-600">{u.summary}</p>
+                            <ul className="mt-1 list-disc pl-4 text-gray-600">
+                              {u.objectives.map((o, i) => (
+                                <li key={i}>{o}</li>
+                              ))}
+                            </ul>
+                          </details>
+                        </li>
+                      ))}
+                    </ol>
+                    <button
+                      onClick={() => {
+                        if (units.length === 0 || confirm("今の単元構成を作り直しますか？")) plan(m);
+                      }}
+                      disabled={planning}
+                      className="mt-1 rounded border border-gray-300 px-2 py-0.5 hover:bg-gray-50 disabled:opacity-40"
+                    >
+                      {planning ? "作成中…（数十秒かかります）" : units.length === 0 ? "単元構成を作る" : "作り直す"}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
           </li>
         ))}
       </ul>

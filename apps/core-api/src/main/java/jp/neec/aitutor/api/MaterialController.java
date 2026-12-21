@@ -8,6 +8,8 @@ import jp.neec.aitutor.material.ChunkRepository;
 import jp.neec.aitutor.material.Material;
 import jp.neec.aitutor.material.MaterialIngestionService;
 import jp.neec.aitutor.material.MaterialService;
+import jp.neec.aitutor.unit.Unit;
+import jp.neec.aitutor.unit.UnitService;
 import jp.neec.aitutor.user.AppUserService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -25,11 +27,25 @@ public class MaterialController {
     private final MaterialIngestionService ingestion;
     private final MaterialService materials;
     private final AppUserService users;
+    private final UnitService unitService;
 
-    public MaterialController(MaterialIngestionService ingestion, MaterialService materials, AppUserService users) {
+    public MaterialController(MaterialIngestionService ingestion, MaterialService materials, AppUserService users,
+                              UnitService unitService) {
         this.ingestion = ingestion;
         this.materials = materials;
         this.users = users;
+        this.unitService = unitService;
+    }
+
+    @GetMapping("/{id}/units")
+    public List<Unit> units(@PathVariable Long id, @AuthenticationPrincipal OidcUser principal) {
+        return unitService.list(id, userId(principal));
+    }
+
+    /** 単元構成を作る（作り直す）。LLM を呼ぶので数秒〜数十秒かかる */
+    @PostMapping("/{id}/units")
+    public List<Unit> generateUnits(@PathVariable Long id, @AuthenticationPrincipal OidcUser principal) {
+        return unitService.generate(id, userId(principal));
     }
 
     /** 資料をアップロードして取り込む（取り込みが終わるまで待つ）。失敗しても 201 で status=FAILED と error を返す */
