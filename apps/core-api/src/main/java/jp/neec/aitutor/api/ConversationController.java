@@ -83,10 +83,12 @@ public class ConversationController {
         }
     }
 
-    public record TurnResponse(Long id, String role, String content, String status, Instant createdAt) {
+    /** intent は学習者の発話の分類、learningNudge は先生が学習へ戻るよう促した返答か（雑談ガード） */
+    public record TurnResponse(Long id, String role, String content, String status, String intent,
+                               boolean learningNudge, Instant createdAt) {
         static TurnResponse of(ConversationTurn t) {
             return new TurnResponse(t.getId(), t.getRole().name(), t.getContent(), t.getStatus().name(),
-                    t.getCreatedAt());
+                    t.getIntent() == null ? null : t.getIntent().name(), t.isLearningNudge(), t.getCreatedAt());
         }
     }
 }

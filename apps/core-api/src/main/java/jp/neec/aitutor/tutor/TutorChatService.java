@@ -2,6 +2,7 @@ package jp.neec.aitutor.tutor;
 
 import java.util.List;
 import jp.neec.aitutor.conversation.ConversationTurn;
+import jp.neec.aitutor.guard.ChitchatGuard;
 import jp.neec.aitutor.llm.LlmPurpose;
 import jp.neec.aitutor.llm.LlmRouter;
 import org.springframework.ai.chat.client.ChatClient;
@@ -36,14 +37,21 @@ public class TutorChatService {
         return chatClient.prompt().user(userMessage).call().content();
     }
 
-    /** 直近の履歴（古い順）に続けて userMessage への返答をストリーミングする */
-    public Flux<ChatResponse> stream(List<ConversationTurn> history, String userMessage) {
+    /**
+     * 直近の履歴（古い順）に続けて userMessage への返答をストリーミングする。
+     * learningNudge なら、学習へ戻るよう促す指示をシステムプロンプトに足す（雑談ガード）。
+     */
+    public Flux<ChatResponse> stream(List<ConversationTurn> history, String userMessage, boolean learningNudge) {
         List<Message> messages = history.stream()
                 .filter(t -> !t.getContent().isBlank())
                 .<Message>map(t -> t.getRole() == ConversationTurn.Role.USER
                         ? new UserMessage(t.getContent())
                         : new AssistantMessage(t.getContent()))
                 .toList();
-        return chatClient.prompt().messages(messages).user(userMessage).stream().chatResponse();
+        var prompt = chatClient.prompt();
+        if (learningNudge) {
+            prompt = prompt.system(SYSTEM_PROMPT + ChitchatGuard.NUDGE_INSTRUCTION);
+        }
+        return prompt.messages(messages).user(userMessage).stream().chatResponse();
     }
 }

@@ -40,30 +40,43 @@ public class ConversationService {
         return turns.findByConversationIdOrderByIdAsc(conversationId);
     }
 
-    /** 学習者の発話を保存し、それより前の直近の履歴（古い順）と一緒に返す */
-    @Transactional
-    public UserTurnSaved appendUserTurn(Long conversationId, Long userId, String content) {
-        Conversation conversation = requireOwned(conversationId, userId);
+    /** 直近の履歴（古い順、最大 HISTORY_LIMIT 件）。所有者でなければ 404 */
+    @Transactional(readOnly = true)
+    public List<ConversationTurn> recentHistory(Long conversationId, Long userId) {
+        requireOwned(conversationId, userId);
         List<ConversationTurn> history = new ArrayList<>(
                 turns.findByConversationIdOrderByIdDesc(conversationId, Limit.of(HISTORY_LIMIT)));
         Collections.reverse(history);
-        ConversationTurn saved = turns.save(ConversationTurn.user(conversationId, content));
+        return history;
+    }
+
+    /** 学習者の発話を保存する（intent は分類できなかったら null） */
+    @Transactional
+    public ConversationTurn appendUserTurn(Long conversationId, Long userId, String content,
+                                           ConversationTurn.Intent intent) {
+        Conversation conversation = requireOwned(conversationId, userId);
+        ConversationTurn saved = turns.save(ConversationTurn.user(conversationId, content, intent));
         conversation.touch(content);
-        return new UserTurnSaved(saved, history);
+        return saved;
+    }
+
+    /** 返答と並行して分類した結果を、保存済みの学習者の発話に書き込む */
+    @Transactional
+    public void recordIntent(Long turnId, ConversationTurn.Intent intent) {
+        turns.findById(turnId).ifPresent(t -> t.classifyAs(intent));
     }
 
     @Transactional
     public ConversationTurn appendAssistantTurn(Long conversationId, String content, ConversationTurn.Status status,
-                                                String model, Integer inputTokens, Integer outputTokens) {
+                                                boolean learningNudge, String model, Integer inputTokens,
+                                                Integer outputTokens) {
         conversations.findById(conversationId).ifPresent(c -> c.touch(null));
-        return turns.save(ConversationTurn.assistant(conversationId, content, status, model, inputTokens, outputTokens));
+        return turns.save(ConversationTurn.assistant(conversationId, content, status, learningNudge, model,
+                inputTokens, outputTokens));
     }
 
     private Conversation requireOwned(Long conversationId, Long userId) {
         return conversations.findByIdAndUserId(conversationId, userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-    }
-
-    public record UserTurnSaved(ConversationTurn turn, List<ConversationTurn> history) {
     }
 }

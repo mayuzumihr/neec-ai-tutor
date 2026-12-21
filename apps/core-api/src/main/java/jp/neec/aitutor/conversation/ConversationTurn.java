@@ -11,6 +11,9 @@ public class ConversationTurn {
 
     public enum Status { COMPLETED, INTERRUPTED }
 
+    /** 学習者の発話の分類（雑談ガード） */
+    public enum Intent { LEARNING, CONSULTATION, CHITCHAT }
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -37,31 +40,43 @@ public class ConversationTurn {
     @Column(name = "output_tokens")
     private Integer outputTokens;
 
+    @Enumerated(EnumType.STRING)
+    private Intent intent;
+
+    @Column(name = "learning_nudge", nullable = false)
+    private boolean learningNudge;
+
     @Column(name = "created_at", nullable = false, insertable = false, updatable = false)
     private Instant createdAt;
 
     protected ConversationTurn() {
     }
 
-    static ConversationTurn user(Long conversationId, String content) {
+    static ConversationTurn user(Long conversationId, String content, Intent intent) {
         ConversationTurn t = new ConversationTurn();
         t.conversationId = conversationId;
         t.role = Role.USER;
         t.content = content;
+        t.intent = intent;
         return t;
     }
 
-    static ConversationTurn assistant(Long conversationId, String content, Status status,
+    static ConversationTurn assistant(Long conversationId, String content, Status status, boolean learningNudge,
                                       String model, Integer inputTokens, Integer outputTokens) {
         ConversationTurn t = new ConversationTurn();
         t.conversationId = conversationId;
         t.role = Role.ASSISTANT;
         t.content = content;
         t.status = status;
+        t.learningNudge = learningNudge;
         t.model = model;
         t.inputTokens = inputTokens;
         t.outputTokens = outputTokens;
         return t;
+    }
+
+    void classifyAs(Intent intent) {
+        this.intent = intent;
     }
 
     public Long getId() { return id; }
@@ -72,5 +87,7 @@ public class ConversationTurn {
     public String getModel() { return model; }
     public Integer getInputTokens() { return inputTokens; }
     public Integer getOutputTokens() { return outputTokens; }
+    public Intent getIntent() { return intent; }
+    public boolean isLearningNudge() { return learningNudge; }
     public Instant getCreatedAt() { return createdAt; }
 }

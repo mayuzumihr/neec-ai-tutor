@@ -27,7 +27,7 @@ class TutorChatServiceLiveTests {
 
     @Test
     void streamsInChunksWithModelAndUsage() {
-        var chunks = tutor.stream(java.util.List.of(), "TCP と UDP の違いを 3 行で説明してください。")
+        var chunks = tutor.stream(java.util.List.of(), "TCP と UDP の違いを 3 行で説明してください。", false)
                 .collectList().block(java.time.Duration.ofSeconds(60));
         assertThat(chunks).isNotEmpty();
         var last = chunks.get(chunks.size() - 1).getMetadata();
@@ -36,5 +36,14 @@ class TutorChatServiceLiveTests {
                 .collect(java.util.stream.Collectors.joining()));
         assertThat(chunks.size()).isGreaterThan(1);
         assertThat(chunks.stream().anyMatch(c -> c.getMetadata().getModel() != null)).isTrue();
+    }
+
+    @Test
+    void nudgedReplySteersBackToLearning() {
+        String reply = tutor.stream(java.util.List.of(), "週末に温泉に行ってきました！とても気持ちよかったです。", true)
+                .map(TutorConversationService::text).collect(java.util.stream.Collectors.joining())
+                .block(java.time.Duration.ofSeconds(60));
+        System.out.println("nudged tutor> " + reply);
+        assertThat(reply).isNotBlank();
     }
 }

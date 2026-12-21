@@ -2,6 +2,7 @@ package jp.neec.aitutor.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -19,6 +20,7 @@ import java.util.List;
 import java.util.UUID;
 import jp.neec.aitutor.conversation.ConversationTurn;
 import jp.neec.aitutor.conversation.ConversationTurnRepository;
+import jp.neec.aitutor.guard.IntentClassifier;
 import jp.neec.aitutor.tutor.TutorChatService;
 import jp.neec.aitutor.user.AppUserService;
 import org.junit.jupiter.api.BeforeEach;
@@ -56,6 +58,9 @@ class ConversationControllerTests {
     @MockitoBean
     TutorChatService tutor;
 
+    @MockitoBean
+    IntentClassifier classifier;
+
     OidcLoginRequestPostProcessor alice;
     OidcLoginRequestPostProcessor bob;
 
@@ -63,6 +68,7 @@ class ConversationControllerTests {
     void setUp() {
         alice = login("alice");
         bob = login("bob");
+        when(classifier.classify(anyList(), any())).thenReturn(ConversationTurn.Intent.LEARNING);
     }
 
     private OidcLoginRequestPostProcessor login(String name) {
@@ -100,7 +106,7 @@ class ConversationControllerTests {
 
     @Test
     void streamsReplyAndSavesBothTurns() throws Exception {
-        when(tutor.stream(anyList(), any())).thenReturn(Flux.just(chunk("こんにちは"), chunk("、"), lastChunk("どうぞ")));
+        when(tutor.stream(anyList(), any(), anyBoolean())).thenReturn(Flux.just(chunk("こんにちは"), chunk("、"), lastChunk("どうぞ")));
         long id = createConversation(alice);
 
         String sse = send(alice, id, "GET と POST の違いは？");
@@ -126,22 +132,22 @@ class ConversationControllerTests {
     @SuppressWarnings("unchecked")
     @Test
     void passesPreviousTurnsAsHistory() throws Exception {
-        when(tutor.stream(anyList(), any())).thenReturn(Flux.just(lastChunk("1 回目の返答")));
+        when(tutor.stream(anyList(), any(), anyBoolean())).thenReturn(Flux.just(lastChunk("1 回目の返答")));
         long id = createConversation(alice);
         send(alice, id, "1 回目");
 
-        when(tutor.stream(anyList(), eq("2 回目"))).thenReturn(Flux.just(lastChunk("2 回目の返答")));
+        when(tutor.stream(anyList(), eq("2 回目"), anyBoolean())).thenReturn(Flux.just(lastChunk("2 回目の返答")));
         send(alice, id, "2 回目");
 
         ArgumentCaptor<List<ConversationTurn>> history = ArgumentCaptor.forClass(List.class);
-        verify(tutor).stream(history.capture(), eq("2 回目"));
+        verify(tutor).stream(history.capture(), eq("2 回目"), eq(false));
         assertThat(history.getValue()).extracting(ConversationTurn::getContent)
                 .containsExactly("1 回目", "1 回目の返答");
     }
 
     @Test
     void llmFailureSendsErrorEventAndKeepsPartialReply() throws Exception {
-        when(tutor.stream(anyList(), any()))
+        when(tutor.stream(anyList(), any(), anyBoolean()))
                 .thenReturn(Flux.concat(Flux.just(chunk("途中まで")), Flux.error(new RuntimeException("boom"))));
         long id = createConversation(alice);
 
@@ -170,5 +176,62 @@ class ConversationControllerTests {
         mvc.perform(post("/api/conversations/{id}/messages", id).with(alice).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"  \"}"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void savesIntentAndNudgesOnThirdConsecutiveChitchat() throws Exception {
+        when(classifier.classify(anyList(), any())).thenReturn(ConversationTurn.Intent.CHITCHAT);
+        when(tutor.stream(anyList(), any(), anyBoolean())).thenReturn(Flux.just(lastChunk("返答")));
+        long id = createConversation(alice);
+
+        send(alice, id, "雑談1");
+        awaitIntentsClassified(id, 1);   // 1・2 回目は返答と並行して分類される
+        send(alice, id, "雑談2");
+        awaitIntentsClassified(id, 2);
+        send(alice, id, "雑談3");        // 3 回目は分類を待ってから促す
+        verify(tutor).stream(anyList(), eq("雑談1"), eq(false));
+        verify(tutor).stream(anyList(), eq("雑談2"), eq(false));
+        verify(tutor).stream(anyList(), eq("雑談3"), eq(true));
+
+        List<ConversationTurn> saved = turns.findByConversationIdOrderByIdAsc(id);
+        assertThat(saved).filteredOn(t -> t.getRole() == ConversationTurn.Role.USER)
+                .extracting(ConversationTurn::getIntent).containsOnly(ConversationTurn.Intent.CHITCHAT);
+        assertThat(saved).filteredOn(t -> t.getRole() == ConversationTurn.Role.ASSISTANT)
+                .extracting(ConversationTurn::isLearningNudge).containsExactly(false, false, true);
+        mvc.perform(get("/api/conversations/{id}/turns", id).with(alice))
+                .andExpect(jsonPath("$[0].intent").value("CHITCHAT"))
+                .andExpect(jsonPath("$[5].learningNudge").value(true));
+    }
+
+    /** 並行して行う分類の保存を待つ */
+    private void awaitIntentsClassified(long conversationId, int count) throws InterruptedException {
+        for (int i = 0; i < 100; i++) {
+            long classified = turns.findByConversationIdOrderByIdAsc(conversationId).stream()
+                    .filter(t -> t.getIntent() != null).count();
+            if (classified >= count) return;
+            Thread.sleep(50);
+        }
+        throw new AssertionError("intent was not recorded");
+    }
+
+    @Test
+    void classifierFailureDoesNotBlockConversation() throws Exception {
+        when(classifier.classify(anyList(), any())).thenReturn(null);
+        when(tutor.stream(anyList(), any(), anyBoolean())).thenReturn(Flux.just(lastChunk("返答")));
+        long id = createConversation(alice);
+
+        String sse = send(alice, id, "質問");
+
+        assertThat(sse).contains("event:done");
+        assertThat(turns.findByConversationIdOrderByIdAsc(id).get(0).getIntent()).isNull();
+    }
+
+    @Test
+    void otherUsersConversationIsRejectedBeforeClassification() throws Exception {
+        long id = createConversation(alice);
+        mvc.perform(post("/api/conversations/{id}/messages", id).with(bob).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"hi\"}"))
+                .andExpect(status().isNotFound());
+        org.mockito.Mockito.verifyNoInteractions(classifier);
     }
 }
