@@ -55,6 +55,15 @@ class CsrfLogoutTests {
     }
 
     @Test
+    void loginAlwaysAsksGoogleToChooseAccount() throws Exception {
+        String location = mvc.perform(get("/oauth2/authorization/google"))
+                .andExpect(status().is3xxRedirection())
+                .andReturn().getResponse().getHeader("Location");
+        org.assertj.core.api.Assertions.assertThat(location)
+                .startsWith("https://accounts.google.com/").contains("prompt=select_account");
+    }
+
+    @Test
     void apiWithoutLoginIs401() throws Exception {
         mvc.perform(get("/api/me")).andExpect(status().isUnauthorized());
     }

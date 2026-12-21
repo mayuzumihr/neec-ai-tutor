@@ -5,6 +5,9 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.client.web.DefaultOAuth2AuthorizationRequestResolver;
+import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestRedirectFilter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.authentication.logout.HttpStatusReturningLogoutSuccessHandler;
@@ -18,7 +21,15 @@ public class SecurityConfig {
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, LoginUserService loginUserService,
-                                           TeacherAccess teachers) throws Exception {
+                                           TeacherAccess teachers,
+                                           ClientRegistrationRepository clients) throws Exception {
+        // Google は前回のアカウントで自動的にログインを済ませるため、ログアウト後に別のアカウントへ切り替えられない。
+        // prompt=select_account で毎回アカウントの選択画面を出す
+        var authorizationRequests = new DefaultOAuth2AuthorizationRequestResolver(clients,
+                OAuth2AuthorizationRequestRedirectFilter.DEFAULT_AUTHORIZATION_REQUEST_BASE_URI);
+        authorizationRequests.setAuthorizationRequestCustomizer(
+                c -> c.additionalParameters(p -> p.put("prompt", "select_account")));
+
         RequestMatcher api = request -> request.getRequestURI().startsWith("/api/");
 
         http
@@ -29,13 +40,14 @@ public class SecurityConfig {
                     .access((authentication, ctx) -> new AuthorizationDecision(teachers.isTeacher(authentication.get())))
                 .anyRequest().authenticated())
             .oauth2Login(oauth -> oauth
+                .authorizationEndpoint(a -> a.authorizationRequestResolver(authorizationRequests))
                 .userInfoEndpoint(ui -> ui.oidcUserService(loginUserService))
                 .defaultSuccessUrl("/", true))
             // SPA 向け CSRF: トークンを XSRF-TOKEN Cookie（JS から読める）で渡し、
             // フロントは更新系リクエストに X-XSRF-TOKEN ヘッダーで付けて送る
             .csrf(csrf -> csrf.spa())
             // POST /logout（CSRF トークン必須）。fetch で呼ぶのでリダイレクトせず 204 を返す
-            .logout(logout -> logout.logoutSuccessHandler(new HttpStatusReturningLogoutSuccessHandler(HttpStatus.NO_CONTENT)))
+            .logout(logout -> logout.deleteCookies("JSESSIONID").logoutSuccessHandler(new HttpStatusReturningLogoutSuccessHandler(HttpStatus.NO_CONTENT)))
             // /api/** は未ログイン時にログイン画面へリダイレクトせず 401 を返す（フロントが判定する）
             .exceptionHandling(ex -> ex
                 .defaultAuthenticationEntryPointFor(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED), api));
