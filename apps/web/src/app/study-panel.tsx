@@ -180,7 +180,10 @@ export default function StudyPanel({
                   )}
                 </div>
               ))}
-              {evaluation.feedback && (
+              <p className="mt-1 text-gray-400">
+            この評価は正式な成績として教員に共有されます（フィードバックを含みます。相談の発言そのものは共有されません）。
+          </p>
+          {evaluation.feedback && (
                 <div className="border-t border-gray-200 pt-2">
                   <p className="font-medium">フィードバック</p>
                   <p className="whitespace-pre-wrap text-gray-700">{evaluation.feedback}</p>

@@ -44,7 +44,7 @@ scripts/         gcp-bootstrap.sh, db-vm-create.sh, vm-install-postgres.sh
 | リージョン / ゾーン | `asia-northeast1` / `asia-northeast1-b` |
 | Cloud Run | `core-api`, `web`（`https://web-uvrxe63i2a-an.a.run.app`） |
 | DB | VM `tutor-db`（e2-small, 外部 IP なし, 内部 IP は予約アドレス `tutor-db-ip`）。DB/ユーザー `tutor` |
-| Secret Manager | `google-oauth-client-id`, `google-oauth-client-secret`, `db-password` |
+| Secret Manager | `google-oauth-client-id`, `google-oauth-client-secret`, `db-password`, `teacher-emails`（教員のメール、カンマ区切り） |
 | SA | `core-api@`, `web-runtime@`, `github-deployer@`（WIF で GitHub Actions から利用） |
 | GitHub Variables | `WIF_PROVIDER`, `DEPLOYER_SA`, `CORE_API_SA`, `WEB_SA`, `AR_REPO`, `GCP_REGION`, `DB_HOST`, `MATERIAL_BUCKET` |
 | GCS | `neec-ai-tutor-proto-aa-materials`（資料の原本。公開アクセス防止、core-api SA のみ objectAdmin、削除後 7 日は復元可） |
@@ -63,7 +63,7 @@ cd apps/core-api && set -a && source .env && set +a && ./mvnw spring-boot:run
 cd apps/web && npm run dev
 ```
 
-- `apps/core-api/.env` に `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET`（gitignore 済み）
+- `apps/core-api/.env` に `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET`（gitignore 済み）。教員として試すなら `TEACHER_EMAILS` に自分のメールを入れる
 - `apps/web/.env.local` に `CORE_API_URL=http://127.0.0.1:8080`（Node が localhost を ::1 に解決して中継に失敗するため）
 - VM の DB を見る: `gcloud compute start-iap-tunnel tutor-db 5432 --local-host-port=localhost:15432 --zone=asia-northeast1-b` → `psql -h localhost -p 15432 -U tutor -d tutor`（パスワードは `gcloud secrets versions access latest --secret=db-password`）
 
@@ -101,6 +101,7 @@ cd apps/web && npm run dev
 - 単元構成: LLM にはチャンクの番号・ページ・冒頭だけを渡し、単元ごとのチャンク範囲を返させる。返ってきた範囲は信用せず `UnitPlanner.normalize` で重なり・抜けを直す（資料全体を連続して覆う）。用途 `UNIT_PLAN`（既定 STANDARD）
 - 単元の学習: 会話に `stage`（PRESENT→LECTURE→EXERCISE→CHECK→DONE）と開始時の単元の写し `unit_snapshot`・`rubric_id` を持つ。段階は学習者のボタンで 1 つずつ進み（`POST /api/conversations/{id}/stage`、先生が先に話す。合図の文は保存しない）、DONE は評価でだけ進む。段階ごとの指示は `tutor/StudyPrompts`。発話には `conversation_turn.stage` を残す
 - 評価: ルーブリックは学習開始時に確定（`RubricService.ensure`。学習目標が同じなら最新版を使い回す）。採点は `Grader`（用途 GRADING、既定 PREMIUM）。根拠はこの会話の学習者の発言だけで、根拠のない到達度は捨てて「評価なし」にする（`Grader.sanitize`）。相談はフィードバックにだけ使い、使った相談の ID を `evaluation.feedback_turn_ids` に残す
+- 教員: `TeacherAccess` が `TEACHER_EMAILS` と Google の `email_verified` で判定（リクエストごと。DB に役割は持たない）。`/api/teacher/**` は SecurityConfig で教員以外 403。教員の API は相談（intent = CONSULTATION）の発言本文を返さない。CSV は BOM 付き UTF-8 で、= + - @ で始まるセルに ' を前置する
 - 実 LLM を呼ぶテストは `*LiveTests` で、`RUN_LLM_TESTS=true` のときだけ動く（課金されるため）
 - Hikari のプールは 5、Cloud Run の max-instances は 2（VM の DB 接続数を抑える）
 
@@ -120,7 +121,11 @@ cd apps/web && npm run dev
    - 取り込みの非同期化（Cloud Tasks など。今はアップロード内で同期処理）
 3. **フェーズ 3: 学習フローの状態機械（提示→座学→演習→確認）と評価** ← 進行中（ルーブリックを先に確定 → 別モデルで採点 → 根拠の turn_id と理由を JSON で保存）
    - ~~段階の状態機械・ルーブリック（学習者 × 単元で版管理）・採点（根拠の発言 ID と理由）・相談をフィードバックに反映~~ 済（V7、`study/`・`evaluation/`）
-   - 評価結果を人が確認・修正する画面（正式な成績に使うと決めた場合）
+   - **AI の評価は教員による学生の正式な評価として扱う（2026-12-21 決定）**。学生ごとに出題が異なること・AI による採点であることは織り込み済み。教員が学生の成績を一元管理できる画面が必要
+     - 教員はメールアドレスの一覧（環境変数 `TEACHER_EMAILS`、クラウドは Secret Manager）で判別する。教員は全学生を見られる（クラスは作らない）
+     - 教員に見せるのは到達度・理由・根拠の回答・フィードバックまで。相談の発言そのものは見せない（フィードバックから相談の内容が推測できることを学生に説明・同意してもらう必要がある）
+     - 学生は再評価できる。教員には各学習の最初から最新までの評価の経過をすべて見せ、最新を代表として表示する
+     - ~~教員の画面（`/teacher`、`/api/teacher/**`、全評価の CSV 出力）~~ 済（`teacher/`、`security/TeacherAccess`）
    - ルーブリックを学習者ごとに調整する手段（今は学習目標が変わったときだけ新しい版）
    - 採点の回帰テスト（`/evals` に採点のケースを足す）
    - 評価のフィードバックには、学習中の発話だけでなく相談（`intent = CONSULTATION`：学習の悩み・やる気・人生相談など）の内容も反映する（学習者の状況を踏まえた助言にするため）。相談は雑談ガードの連続回数に数えない（相談中に学習へ戻すと害が大きいため。2026-12-21 決定）
@@ -131,7 +136,6 @@ cd apps/web && npm run dev
 
 ## 未決事項
 
-- AI の評価を参考値にするか、正式な成績に使うか（正式なら人が確認・修正する画面が必要）
 - 音声・会話ログの保存期間と、学習者の同意の取り方
 - キャラクター画像・Live2D・TTS 音声の利用規約
-- 相談（人生相談を含む）の内容を評価のフィードバックに使うとき、誰が見られるか（本人のみか、教員も見るか）と、学習者への説明・同意
+- フィードバック（相談の内容を反映）を教員が見ることについての、学生への説明と同意の取り方（同意画面を作るか、利用規約で済ませるか）

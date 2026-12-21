@@ -43,6 +43,14 @@ public class EvaluationRepository {
         return id;
     }
 
+    /** 評価 1 件（評価項目つき） */
+    public java.util.Optional<Evaluation> findById(long id) {
+        Long conversationId = jdbc.query("SELECT conversation_id FROM evaluation WHERE id = ?",
+                (rs, i) -> rs.getLong(1), id).stream().findFirst().orElse(null);
+        if (conversationId == null) return java.util.Optional.empty();
+        return findByConversation(conversationId).stream().filter(e -> e.id() == id).findFirst();
+    }
+
     /** 会話の評価を新しい順に */
     public List<Evaluation> findByConversation(long conversationId) {
         Map<Long, Evaluation> byId = new LinkedHashMap<>();

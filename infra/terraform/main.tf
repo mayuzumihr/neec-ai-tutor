@@ -117,6 +117,14 @@ resource "google_secret_manager_secret" "db_password" {
   }
 }
 
+# --- 教員のメールアドレス一覧（カンマ区切り）。個人情報なので値は手動で登録する ---
+resource "google_secret_manager_secret" "teacher_emails" {
+  secret_id = "teacher-emails"
+  replication {
+    auto {}
+  }
+}
+
 #import {
 #  to = google_secret_manager_secret.db_password
 #  id = "projects/${var.project_id}/secrets/db-password"

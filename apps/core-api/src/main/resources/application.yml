@@ -59,6 +59,10 @@ spring:
 # LLM ルーター: 用途 → 階層 → プロバイダ・モデル。環境変数だけで切り替えられる
 # thinking-level は Gemini の思考量（MINIMAL/LOW/MEDIUM/HIGH、空ならモデルの既定）。思考トークンは出力として課金される
 tutor:
+  # 教員の Google アカウントのメールアドレス（カンマ区切り）。個人情報なのでリポジトリに書かず、
+  # ローカルは .env、クラウドは Secret Manager（teacher-emails）から渡す
+  teachers:
+    emails: ${TEACHER_EMAILS:}
   # 資料の原本の保存先。gcs-bucket を指定すると GCS、空ならローカルの local-dir
   storage:
     gcs-bucket: ${MATERIAL_BUCKET:}

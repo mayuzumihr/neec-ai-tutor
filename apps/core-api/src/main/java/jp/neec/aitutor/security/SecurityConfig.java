@@ -3,6 +3,7 @@ package jp.neec.aitutor.security;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
@@ -16,12 +17,16 @@ import org.springframework.security.web.util.matcher.RequestMatcher;
 public class SecurityConfig {
 
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http, LoginUserService loginUserService) throws Exception {
+    SecurityFilterChain securityFilterChain(HttpSecurity http, LoginUserService loginUserService,
+                                           TeacherAccess teachers) throws Exception {
         RequestMatcher api = request -> request.getRequestURI().startsWith("/api/");
 
         http
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/actuator/health", "/error", "/api/csrf").permitAll()
+                // 教員の画面の API。未ログインは 401、教員でなければ 403
+                .requestMatchers("/api/teacher/**")
+                    .access((authentication, ctx) -> new AuthorizationDecision(teachers.isTeacher(authentication.get())))
                 .anyRequest().authenticated())
             .oauth2Login(oauth -> oauth
                 .userInfoEndpoint(ui -> ui.oidcUserService(loginUserService))
