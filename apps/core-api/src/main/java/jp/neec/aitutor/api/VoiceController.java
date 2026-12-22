@@ -3,6 +3,8 @@ package jp.neec.aitutor.api;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import jp.neec.aitutor.persona.Persona;
+import jp.neec.aitutor.persona.Personas;
 import jp.neec.aitutor.voice.SpeechSynthesizer;
 import jp.neec.aitutor.voice.SpeechText;
 import jp.neec.aitutor.voice.Transcriber;
@@ -74,9 +76,14 @@ public class VoiceController {
     public record TranscriptionResponse(String text, boolean silent) {
     }
 
-    /** text は Markdown のままでよい（コード・出典番号・記号はサーバーで読み上げ用に直す）。読む文がなければ 204 */
+    /**
+     * text は Markdown のままでよい（コード・出典番号・記号はサーバーで読み上げ用に直す）。読む文がなければ 204。
+     * persona は声を決める先生の id（省略なら既定の先生。試し聞きでは選ぶ前の先生も指定する）
+     */
     @PostMapping("/speech")
     public ResponseEntity<byte[]> speech(@Valid @RequestBody SpeechRequest request) {
+        Persona persona = request.persona() == null ? Personas.DEFAULT : Personas.find(request.persona())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "先生が見つかりません"));
         String text = SpeechText.forSpeech(request.text());
         if (text.isEmpty()) return ResponseEntity.noContent().build();
         if (text.length() > SpeechText.MAX_CHARS) {
@@ -85,13 +92,13 @@ public class VoiceController {
         try {
             return ResponseEntity.ok().contentType(MediaType.parseMediaType("audio/wav"))
                     .cacheControl(CacheControl.noStore())
-                    .body(synthesizer.synthesize(text));
+                    .body(synthesizer.synthesize(text, persona.voice(), persona.speakingRate()));
         } catch (RuntimeException e) {
-            log.warn("speech synthesis failed: voice={} chars={}", synthesizer.voice(), text.length(), e);
+            log.warn("speech synthesis failed: voice={} chars={}", persona.voice(), text.length(), e);
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "読み上げに失敗しました");
         }
     }
 
-    public record SpeechRequest(@NotBlank @Size(max = 4000) String text) {
+    public record SpeechRequest(@NotBlank @Size(max = 4000) String text, String persona) {
     }
 }

@@ -23,6 +23,10 @@ type Source = {
   filename: string;
   pageNumber: number | null;
 };
+/** 選べる先生（声・見た目・口調だけが違い、教える内容と評価は同じ） */
+type Persona = { id: string; name: string; description: string };
+const PREVIEW_TEXT = "こんにちは！一緒に勉強していきましょう。わからないところは、いつでも聞いてくださいね。";
+
 type Turn = {
   id: number | null; // 送信中・生成中は null
   role: "USER" | "ASSISTANT";
@@ -45,6 +49,35 @@ export default function Chat() {
   const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
   const [busyNote, setBusyNote] = useState<string | null>(null);
 
+  // 先生の選択
+  const [personas, setPersonas] = useState<Persona[]>([]);
+  const [persona, setPersona] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  useEffect(() => {
+    void Promise.all([
+      fetch("/api/personas").then((r) => (r.ok ? r.json() : [])),
+      fetch("/api/me").then((r) => (r.ok ? r.json() : null)),
+    ]).then(([list, me]: [Persona[], { persona?: string } | null]) => {
+      setPersonas(list);
+      setPersona(me?.persona ?? list[0]?.id ?? null);
+    });
+  }, []);
+  const currentPersona = personas.find((p) => p.id === persona);
+  async function choosePersona(id: string) {
+    const prev = persona;
+    setPersona(id);
+    setPickerOpen(false);
+    const res = await apiFetch("/api/me/persona", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ persona: id }),
+    }).catch(() => null);
+    if (!res?.ok) {
+      setPersona(prev);
+      setError("先生を変更できませんでした。もう一度お試しください。");
+    }
+  }
+
   // 読み上げと口パク
   const speakerRef = useRef<Speaker | null>(null);
   const [ttsOn, setTtsOn] = useState(() => localStorage.getItem("ttsOn") === "true");
@@ -59,6 +92,7 @@ export default function Chat() {
       speakerRef.current = s;
     }
     speakerRef.current.enabled = ttsOn;
+    speakerRef.current.persona = persona;
     return speakerRef.current;
   }
   function toggleTts() {
@@ -655,7 +689,59 @@ export default function Chat() {
       </section>
 
       <aside className="hidden w-56 shrink-0 flex-col items-center gap-3 border-l border-gray-200 p-4 lg:flex">
-        <Character mouth={mouth} thinking={streaming && !last?.content} />
+        <Character
+          mouth={mouth}
+          thinking={streaming && !last?.content}
+          persona={persona}
+          label={currentPersona?.name}
+        />
+        {currentPersona && <p className="text-sm font-semibold">{currentPersona.name}</p>}
+        <button
+          onClick={() => setPickerOpen((o) => !o)}
+          disabled={sending}
+          className="w-full rounded-md border border-gray-300 px-3 py-1.5 text-sm hover:bg-gray-50 disabled:opacity-40"
+          aria-expanded={pickerOpen}
+        >
+          先生を選ぶ
+        </button>
+        {pickerOpen && (
+          <ul className="w-full space-y-2">
+            {personas.map((p) => (
+              <li
+                key={p.id}
+                className={`rounded-md border p-2 text-xs ${p.id === persona ? "border-blue-500 bg-blue-50" : "border-gray-200"}`}
+              >
+                <div className="flex items-center gap-2">
+                  <div className="w-10 shrink-0">
+                    <Character mouth={0} thinking={false} persona={p.id} label={p.name} />
+                  </div>
+                  <div>
+                    <p className="font-semibold">{p.name}</p>
+                    <p className="text-gray-500">{p.description}</p>
+                  </div>
+                </div>
+                <div className="mt-2 flex gap-2">
+                  <button
+                    onClick={() => speaker().preview(PREVIEW_TEXT, p.id)}
+                    className="flex-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-50"
+                  >
+                    ▶ 声を聞く
+                  </button>
+                  <button
+                    onClick={() => void choosePersona(p.id)}
+                    disabled={p.id === persona}
+                    className="flex-1 rounded bg-blue-600 px-2 py-1 text-white disabled:opacity-40"
+                  >
+                    {p.id === persona ? "選択中" : "この先生にする"}
+                  </button>
+                </div>
+              </li>
+            ))}
+            <li className="text-[11px] leading-snug text-gray-500">
+              先生によって変わるのは声・見た目・話し方だけで、教える内容と評価は同じです。
+            </li>
+          </ul>
+        )}
         <p className="h-4 text-xs text-gray-500">
           {convOn ? convStatus : speaking ? "話しています…" : streaming ? (last?.content ? "" : "考えています…") : ""}
         </p>

@@ -16,15 +16,14 @@ import org.springframework.stereotype.Service;
  * 先生の声を作る（Cloud Text-to-Speech、WAV = LINEAR16 24kHz モノラル）。
  * MP3（約 32kbps）は Bluetooth イヤホンでさらに圧縮されて雑音が目立ったため、非圧縮にしている。
  * Chirp3-HD は音量が大きくピークが振り切れる（音割れ）ので、volumeGainDb で下げる。
- * 同じ文（決まり文句・読み直し）は小さなキャッシュから返す。クライアントは最初に使うときに作る
+ * 声と話す速さは先生（{@link jp.neec.aitutor.persona.Persona}）ごとに渡す。
+ * 同じ声・同じ文（決まり文句・読み直し）は小さなキャッシュから返す。クライアントは最初に使うときに作る
  */
 @Service
 public class SpeechSynthesizer {
 
     static final int CACHE_ENTRIES = 100; // WAV は 1 文 100〜300KB
 
-    private final String voice;
-    private final double speakingRate;
     private final double volumeGainDb;
     private volatile TextToSpeechClient client;
     private final Map<String, byte[]> cache = new LinkedHashMap<>(64, 0.75f, true) {
@@ -34,22 +33,15 @@ public class SpeechSynthesizer {
         }
     };
 
-    public SpeechSynthesizer(@Value("${tutor.voice.tts-voice:ja-JP-Chirp3-HD-Kore}") String voice,
-                             @Value("${tutor.voice.tts-speaking-rate:1.1}") double speakingRate,
-                             @Value("${tutor.voice.tts-volume-gain-db:-4}") double volumeGainDb) {
-        this.voice = voice;
-        this.speakingRate = speakingRate;
+    public SpeechSynthesizer(@Value("${tutor.voice.tts-volume-gain-db:-4}") double volumeGainDb) {
         this.volumeGainDb = volumeGainDb;
     }
 
-    public String voice() {
-        return voice;
-    }
-
-    /** text は読み上げ用に直した文（{@link SpeechText#forSpeech}） */
-    public byte[] synthesize(String text) {
+    /** text は読み上げ用に直した文（{@link SpeechText#forSpeech}）。voice は ja-JP-Chirp3-HD-Kore のような声の名前 */
+    public byte[] synthesize(String text, String voice, double speakingRate) {
+        String key = voice + '|' + speakingRate + '|' + text;
         synchronized (cache) {
-            byte[] hit = cache.get(text);
+            byte[] hit = cache.get(key);
             if (hit != null) return hit;
         }
         byte[] audio = client().synthesizeSpeech(
@@ -59,7 +51,7 @@ public class SpeechSynthesizer {
                         .setSpeakingRate(speakingRate).setVolumeGainDb(volumeGainDb).build())
                 .getAudioContent().toByteArray();
         synchronized (cache) {
-            cache.put(text, audio);
+            cache.put(key, audio);
         }
         return audio;
     }

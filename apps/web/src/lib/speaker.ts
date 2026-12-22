@@ -7,6 +7,8 @@ const BOUNDARY = /[。！？!?\n]/g;
 
 export class Speaker {
   enabled = false;
+  /** 声を決める先生の id（null なら既定の先生） */
+  persona: string | null = null;
   onLevel: (level: number) => void = () => {};
   onSpeakingChange: (speaking: boolean) => void = () => {};
 
@@ -56,6 +58,13 @@ export class Speaker {
     if (this.enabled) this.flush(true);
   }
 
+  /** 試し聞き。読み上げがオフでも、指定した先生の声で 1 回だけ読む */
+  preview(text: string, persona: string) {
+    this.begin();
+    this.unlock();
+    this.enqueue(text, persona);
+  }
+
   stop() {
     this.generation++;
     this.queue = [];
@@ -82,14 +91,14 @@ export class Speaker {
     if (sentence.trim()) this.enqueue(sentence);
   }
 
-  private enqueue(text: string) {
+  private enqueue(text: string, persona = this.persona) {
     const generation = this.generation;
     // 取得は先に始めておき、再生は届いた順に行う
     this.queue.push(
       apiFetch("/api/voice/speech", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: text.slice(0, 4000) }),
+        body: JSON.stringify({ text: text.slice(0, 4000), persona }),
       })
         .then((r) => (r.ok && r.status !== 204 ? r.blob() : null))
         .catch(() => null),

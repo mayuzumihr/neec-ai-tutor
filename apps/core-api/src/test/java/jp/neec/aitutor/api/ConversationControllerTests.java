@@ -12,6 +12,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oidcLogin;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -24,6 +25,7 @@ import jp.neec.aitutor.conversation.ConversationTurnRepository;
 import jp.neec.aitutor.guard.IntentClassifier;
 import jp.neec.aitutor.material.ChunkRepository;
 import jp.neec.aitutor.material.MaterialRetriever;
+import jp.neec.aitutor.persona.Personas;
 import jp.neec.aitutor.tutor.TutorChatService;
 import jp.neec.aitutor.user.AppUserService;
 import org.junit.jupiter.api.BeforeEach;
@@ -112,7 +114,7 @@ class ConversationControllerTests {
 
     @Test
     void streamsReplyAndSavesBothTurns() throws Exception {
-        when(tutor.stream(anyList(), any(), anyBoolean(), anyList(), anyString())).thenReturn(Flux.just(chunk("こんにちは"), chunk("、"), lastChunk("どうぞ")));
+        when(tutor.stream(anyList(), any(), anyBoolean(), anyList(), anyString(), any())).thenReturn(Flux.just(chunk("こんにちは"), chunk("、"), lastChunk("どうぞ")));
         long id = createConversation(alice);
 
         String sse = send(alice, id, "GET と POST の違いは？");
@@ -135,25 +137,53 @@ class ConversationControllerTests {
                 .andExpect(jsonPath("$[0].title").value("GET と POST の違いは？"));
     }
 
+    /** 選んだ先生の口調で返答し、返答した先生を残す。一覧・未知の先生・他人への影響も確かめる */
+    @Test
+    void chosenPersonaIsUsedAndRecorded() throws Exception {
+        mvc.perform(get("/api/personas").with(alice))
+                .andExpect(jsonPath("$[0].id").value(Personas.DEFAULT.id()))
+                .andExpect(jsonPath("$.length()").value(Personas.ALL.size()));
+        mvc.perform(get("/api/me").with(alice)).andExpect(jsonPath("$.persona").value(Personas.DEFAULT.id()));
+        mvc.perform(put("/api/me/persona").with(alice).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"persona\":\"nobody\"}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(put("/api/me/persona").with(alice)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"persona\":\"hina\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(put("/api/me/persona").with(alice).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"persona\":\"hina\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.persona").value("hina"));
+        mvc.perform(get("/api/me").with(bob)).andExpect(jsonPath("$.persona").value(Personas.DEFAULT.id()));
+
+        when(tutor.stream(anyList(), any(), anyBoolean(), anyList(), anyString(), any())).thenReturn(Flux.just(lastChunk("やったね")));
+        long id = createConversation(alice);
+        send(alice, id, "できました");
+
+        verify(tutor).stream(anyList(), eq("できました"), anyBoolean(), anyList(), anyString(), eq(Personas.HINA));
+        List<ConversationTurn> saved = turns.findByConversationIdOrderByIdAsc(id);
+        assertThat(saved).extracting(ConversationTurn::getPersona).containsExactly(null, "hina");
+    }
+
     @SuppressWarnings("unchecked")
     @Test
     void passesPreviousTurnsAsHistory() throws Exception {
-        when(tutor.stream(anyList(), any(), anyBoolean(), anyList(), anyString())).thenReturn(Flux.just(lastChunk("1 回目の返答")));
+        when(tutor.stream(anyList(), any(), anyBoolean(), anyList(), anyString(), any())).thenReturn(Flux.just(lastChunk("1 回目の返答")));
         long id = createConversation(alice);
         send(alice, id, "1 回目");
 
-        when(tutor.stream(anyList(), eq("2 回目"), anyBoolean(), anyList(), anyString())).thenReturn(Flux.just(lastChunk("2 回目の返答")));
+        when(tutor.stream(anyList(), eq("2 回目"), anyBoolean(), anyList(), anyString(), any())).thenReturn(Flux.just(lastChunk("2 回目の返答")));
         send(alice, id, "2 回目");
 
         ArgumentCaptor<List<ConversationTurn>> history = ArgumentCaptor.forClass(List.class);
-        verify(tutor).stream(history.capture(), eq("2 回目"), eq(false), anyList(), anyString());
+        verify(tutor).stream(history.capture(), eq("2 回目"), eq(false), anyList(), anyString(), any());
         assertThat(history.getValue()).extracting(ConversationTurn::getContent)
                 .containsExactly("1 回目", "1 回目の返答");
     }
 
     @Test
     void llmFailureSendsErrorEventAndKeepsPartialReply() throws Exception {
-        when(tutor.stream(anyList(), any(), anyBoolean(), anyList(), anyString()))
+        when(tutor.stream(anyList(), any(), anyBoolean(), anyList(), anyString(), any()))
                 .thenReturn(Flux.concat(Flux.just(chunk("途中まで")), Flux.error(new RuntimeException("boom"))));
         long id = createConversation(alice);
 
@@ -187,7 +217,7 @@ class ConversationControllerTests {
     @Test
     void savesIntentAndNudgesOnThirdConsecutiveChitchat() throws Exception {
         when(classifier.classify(anyList(), any())).thenReturn(ConversationTurn.Intent.CHITCHAT);
-        when(tutor.stream(anyList(), any(), anyBoolean(), anyList(), anyString())).thenReturn(Flux.just(lastChunk("返答")));
+        when(tutor.stream(anyList(), any(), anyBoolean(), anyList(), anyString(), any())).thenReturn(Flux.just(lastChunk("返答")));
         long id = createConversation(alice);
 
         send(alice, id, "雑談1");
@@ -195,9 +225,9 @@ class ConversationControllerTests {
         send(alice, id, "雑談2");
         awaitIntentsClassified(id, 2);
         send(alice, id, "雑談3");        // 3 回目は分類を待ってから促す
-        verify(tutor).stream(anyList(), eq("雑談1"), eq(false), anyList(), anyString());
-        verify(tutor).stream(anyList(), eq("雑談2"), eq(false), anyList(), anyString());
-        verify(tutor).stream(anyList(), eq("雑談3"), eq(true), anyList(), anyString());
+        verify(tutor).stream(anyList(), eq("雑談1"), eq(false), anyList(), anyString(), any());
+        verify(tutor).stream(anyList(), eq("雑談2"), eq(false), anyList(), anyString(), any());
+        verify(tutor).stream(anyList(), eq("雑談3"), eq(true), anyList(), anyString(), any());
 
         List<ConversationTurn> saved = turns.findByConversationIdOrderByIdAsc(id);
         assertThat(saved).filteredOn(t -> t.getRole() == ConversationTurn.Role.USER)
@@ -223,7 +253,7 @@ class ConversationControllerTests {
     @Test
     void classifierFailureDoesNotBlockConversation() throws Exception {
         when(classifier.classify(anyList(), any())).thenReturn(null);
-        when(tutor.stream(anyList(), any(), anyBoolean(), anyList(), anyString())).thenReturn(Flux.just(lastChunk("返答")));
+        when(tutor.stream(anyList(), any(), anyBoolean(), anyList(), anyString(), any())).thenReturn(Flux.just(lastChunk("返答")));
         long id = createConversation(alice);
 
         String sse = send(alice, id, "質問");
@@ -247,7 +277,7 @@ class ConversationControllerTests {
                 new ChunkRepository.Hit(0L, 0L, "network.pdf", 2, "UDP はコネクションレスのプロトコルです。", 0.82),
                 new ChunkRepository.Hit(0L, 0L, "notes.md", null, "TCP は信頼性重視です。", 0.71));
         when(retriever.retrieve(any(), anyList(), any())).thenReturn(hits);
-        when(tutor.stream(anyList(), any(), anyBoolean(), anyList(), anyString()))
+        when(tutor.stream(anyList(), any(), anyBoolean(), anyList(), anyString(), any()))
                 .thenReturn(Flux.just(lastChunk("UDP はコネクションレスです [1]。")));
         long id = createConversation(alice);
 
@@ -258,7 +288,7 @@ class ConversationControllerTests {
         assertThat(sse.indexOf("event:sources")).isGreaterThan(sse.indexOf("event:user"))
                 .isLessThan(sse.indexOf("event:delta"));
         assertThat(sse).contains("\"filename\":\"network.pdf\"", "\"pageNumber\":2", "\"rank\":2");
-        verify(tutor).stream(anyList(), eq("UDP って何ですか"), eq(false), eq(hits), anyString());
+        verify(tutor).stream(anyList(), eq("UDP って何ですか"), eq(false), eq(hits), anyString(), any());
         mvc.perform(get("/api/conversations/{id}/turns", id).with(alice))
                 .andExpect(jsonPath("$[0].sources").isEmpty())
                 .andExpect(jsonPath("$[1].sources[0].rank").value(1))

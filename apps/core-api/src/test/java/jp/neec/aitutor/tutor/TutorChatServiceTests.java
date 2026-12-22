@@ -69,4 +69,21 @@ class TutorChatServiceTests {
                 .contains("【今日の日付】")
                 .endsWith(ChitchatGuard.NUDGE_INSTRUCTION);
     }
+
+    @Test
+    void personaToneFollowsBasePromptAndDefaultIsAoi() {
+        TutorChatService service = serviceAt("2026-12-21T00:00:00Z");
+        String hina = service.systemPrompt(false, java.util.List.of(), "", jp.neec.aitutor.persona.Personas.HINA);
+        assertThat(hina).startsWith(TutorChatService.SYSTEM_PROMPT + jp.neec.aitutor.persona.Personas.HINA.tone())
+                .contains("「ヒナ」", "変えるのは話し方だけです");
+        assertThat(service.systemPrompt(false)).contains("「アオイ」").doesNotContain("「ヒナ」");
+    }
+
+    @Test
+    void personaIdsAreUniqueAndUnknownFallsBackToDefault() {
+        var ids = jp.neec.aitutor.persona.Personas.ALL.stream().map(jp.neec.aitutor.persona.Persona::id).toList();
+        assertThat(ids).doesNotHaveDuplicates().allMatch(id -> id.length() <= 32);
+        assertThat(jp.neec.aitutor.persona.Personas.orDefault("nobody")).isEqualTo(jp.neec.aitutor.persona.Personas.DEFAULT);
+        assertThat(jp.neec.aitutor.persona.Personas.orDefault(null)).isEqualTo(jp.neec.aitutor.persona.Personas.DEFAULT);
+    }
 }

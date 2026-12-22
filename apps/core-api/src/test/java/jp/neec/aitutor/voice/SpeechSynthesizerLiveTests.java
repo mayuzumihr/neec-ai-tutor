@@ -11,13 +11,13 @@ class SpeechSynthesizerLiveTests {
 
     @Test
     void synthesizesJapaneseWavWithoutClippingAndCaches() {
-        SpeechSynthesizer s = new SpeechSynthesizer("ja-JP-Chirp3-HD-Kore", 1.1, -4);
+        SpeechSynthesizer s = new SpeechSynthesizer(-4);
         try {
             long t = System.nanoTime();
-            byte[] wav = s.synthesize("こんにちは。今日はリスト内包表記を学びましょう。");
+            byte[] wav = s.synthesize("こんにちは。今日はリスト内包表記を学びましょう。", "ja-JP-Chirp3-HD-Kore", 1.1);
             long first = (System.nanoTime() - t) / 1_000_000;
             t = System.nanoTime();
-            byte[] again = s.synthesize("こんにちは。今日はリスト内包表記を学びましょう。");
+            byte[] again = s.synthesize("こんにちは。今日はリスト内包表記を学びましょう。", "ja-JP-Chirp3-HD-Kore", 1.1);
             long cached = (System.nanoTime() - t) / 1_000_000;
             System.out.printf("bytes=%d first=%dms cached=%dms%n", wav.length, first, cached);
             assertThat(wav.length).isGreaterThan(5_000);

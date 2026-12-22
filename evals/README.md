@@ -15,6 +15,7 @@ cd apps/core-api && set -a && source .env && set +a
 RUN_EVALS=true ./mvnw test -Dtest=EvalsTests                  # 全スイート
 RUN_EVALS=true ./mvnw test -Dtest=EvalsTests#intentClassify   # 発話分類だけ（約 30 秒）
 RUN_EVALS=true ./mvnw test -Dtest=EvalsTests#tutorReply       # 先生の返答だけ（約 1〜2 分）
+EVAL_PERSONA=hina RUN_EVALS=true ./mvnw test -Dtest=EvalsTests#tutorReply  # 先生（口調）を指定。結果は tutor-reply@hina として先生ごとに比べる
 RUN_EVALS=true ./mvnw test -Dtest=EvalsTests#grading          # 採点だけ（12 ケース × 2 回、約 2 分）
 ```
 

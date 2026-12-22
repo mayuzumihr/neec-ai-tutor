@@ -14,6 +14,8 @@ import jp.neec.aitutor.guard.ChitchatGuard;
 import jp.neec.aitutor.guard.IntentClassifier;
 import jp.neec.aitutor.material.ChunkRepository;
 import jp.neec.aitutor.material.MaterialRetriever;
+import jp.neec.aitutor.persona.Persona;
+import jp.neec.aitutor.user.AppUserService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.metadata.Usage;
@@ -40,14 +42,16 @@ public class TutorConversationService {
     private final ChitchatGuard guard;
     private final MaterialRetriever retriever;
     private final EvaluationRepository evaluations;
+    private final AppUserService users;
 
     /** 出典として保存する抜粋の長さ */
     static final int EXCERPT_CHARS = 500;
 
     public TutorConversationService(ConversationService conversations, TutorChatService tutor,
                                     IntentClassifier classifier, ChitchatGuard guard, MaterialRetriever retriever,
-                                    EvaluationRepository evaluations) {
+                                    EvaluationRepository evaluations, AppUserService users) {
         this.evaluations = evaluations;
+        this.users = users;
         this.conversations = conversations;
         this.tutor = tutor;
         this.classifier = classifier;
@@ -102,7 +106,7 @@ public class TutorConversationService {
         }
         List<ChunkRepository.Hit> hits = retrieval.join();
         return reply(conversationId, Flux.just(new ChatEvent.UserTurn(userTurn.getId())), history, content, nudge,
-                hits, studyBlock(conversation, conversation.getStage()));
+                hits, studyBlock(conversation, conversation.getStage()), users.personaOf(userId));
     }
 
     /**
@@ -122,7 +126,7 @@ public class TutorConversationService {
         List<ConversationTurn> history = conversations.recentHistory(conversationId, userId);
         List<ChunkRepository.Hit> hits = retriever.retrieveForUnit(userId, conversation.getUnitSnapshot(), history, null);
         return reply(conversationId, Flux.just(new ChatEvent.StageChanged(target)), history,
-                StudyPrompts.opening(target), false, hits, studyBlock(conversation, target));
+                StudyPrompts.opening(target), false, hits, studyBlock(conversation, target), users.personaOf(userId));
     }
 
     private String studyBlock(Conversation conversation, Stage stage) {
@@ -134,11 +138,12 @@ public class TutorConversationService {
 
     /** 先生の返答をストリーミングし、完了・中断時に保存する。first は返答の前に送るイベント */
     private Flux<ChatEvent> reply(Long conversationId, Flux<ChatEvent> first, List<ConversationTurn> history,
-                                  String message, boolean nudge, List<ChunkRepository.Hit> hits, String study) {
+                                  String message, boolean nudge, List<ChunkRepository.Hit> hits, String study,
+                                  Persona persona) {
         List<TurnSource> sources = toSources(hits);
-        Accumulator acc = new Accumulator(conversationId, nudge, sources);
+        Accumulator acc = new Accumulator(conversationId, nudge, sources, persona.id());
 
-        Flux<ChatEvent> deltas = tutor.stream(history, message, nudge, hits, study)
+        Flux<ChatEvent> deltas = tutor.stream(history, message, nudge, hits, study, persona)
                 .doOnNext(acc::add)
                 .map(TutorConversationService::text)
                 .filter(t -> !t.isEmpty())
@@ -203,12 +208,14 @@ public class TutorConversationService {
         private final Long conversationId;
         private final boolean learningNudge;
         private final List<TurnSource> sources;
+        private final String persona;
         private final StringBuilder text = new StringBuilder();
         private final AtomicReference<String> model = new AtomicReference<>();
         private final AtomicReference<Usage> usage = new AtomicReference<>();
         private final AtomicBoolean saved = new AtomicBoolean(false);
 
-        Accumulator(Long conversationId, boolean learningNudge, List<TurnSource> sources) {
+        Accumulator(Long conversationId, boolean learningNudge, List<TurnSource> sources, String persona) {
+            this.persona = persona;
             this.conversationId = conversationId;
             this.learningNudge = learningNudge;
             this.sources = sources;
@@ -237,7 +244,7 @@ public class TutorConversationService {
             }
             Usage u = usage.get();
             return conversations.appendAssistantTurn(conversationId, content, status, learningNudge, model.get(),
-                    u == null ? null : u.getPromptTokens(), u == null ? null : outputTokens(u), sources);
+                    u == null ? null : u.getPromptTokens(), u == null ? null : outputTokens(u), sources, persona);
         }
 
         void saveIfNotYet(ConversationTurn.Status status) {

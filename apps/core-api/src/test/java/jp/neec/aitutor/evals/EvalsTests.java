@@ -23,6 +23,8 @@ import jp.neec.aitutor.guard.ChitchatGuard;
 import jp.neec.aitutor.guard.IntentClassifier;
 import jp.neec.aitutor.llm.LlmPurpose;
 import jp.neec.aitutor.llm.LlmRouter;
+import jp.neec.aitutor.persona.Persona;
+import jp.neec.aitutor.persona.Personas;
 import jp.neec.aitutor.tutor.TutorChatService;
 import jp.neec.aitutor.tutor.TutorConversationService;
 import org.junit.jupiter.api.Test;
@@ -36,6 +38,7 @@ import org.springframework.boot.test.context.SpringBootTest;
  * RUN_EVALS=true ./mvnw test -Dtest=EvalsTests                       # 全スイート
  * RUN_EVALS=true ./mvnw test -Dtest=EvalsTests#intentClassify        # 発話分類だけ
  * RUN_EVALS=true ./mvnw test -Dtest=EvalsTests#tutorReply            # 先生の返答だけ
+ * EVAL_PERSONA=hina RUN_EVALS=true ./mvnw test -Dtest=EvalsTests#tutorReply  # 先生（口調）を指定（既定は Personas.DEFAULT）
  * RUN_EVALS=true ./mvnw test -Dtest=EvalsTests#grading              # 採点だけ
  * </pre>
  * 結果は evals/results/ に JSON で保存し、前回の結果と比べて合否が変わったケースを表示する。
@@ -123,6 +126,9 @@ class EvalsTests {
         Map<String, Object> suite = EvalSupport.loadSuite("tutor-reply.yaml");
         Map<String, Object> criteria = EvalSupport.passCriteria(suite);
         TutorReplyJudge judge = new TutorReplyJudge(router, clock);
+        Persona persona = Personas.orDefault(System.getenv("EVAL_PERSONA"));
+        // 既定の先生は従来どおり tutor-reply と比べる。ほかの先生は先生ごとに比べる
+        String suiteName = persona == Personas.DEFAULT ? "tutor-reply" : "tutor-reply@" + persona.id();
 
         List<Map<String, Object>> results = EvalSupport.runParallel(EvalSupport.cases(suite), 3, c -> {
             Object rawHistory = c.get("history");
@@ -131,7 +137,8 @@ class EvalsTests {
             boolean nudge = Boolean.TRUE.equals(c.get("nudge"));
             List<String> caseCriteria = (List<String>) c.get("criteria");
 
-            String reply = tutor.stream(history.stream().map(EvalsTests::turn).toList(), learner, nudge)
+            String reply = tutor.stream(history.stream().map(EvalsTests::turn).toList(), learner, nudge, List.of(), "",
+                            persona)
                     .map(TutorConversationService::text)
                     .collect(Collectors.joining())
                     .block(Duration.ofSeconds(120));
@@ -167,13 +174,14 @@ class EvalsTests {
         double minPassRate = ((Number) criteria.getOrDefault("min_pass_rate", 0.8)).doubleValue();
         String summary = "合格 %d/%d (%.0f%%)".formatted(passed, total, passRate * 100);
 
-        Map<String, Object> out = header("tutor-reply", LlmPurpose.TUTOR_CHAT,
-                TutorChatService.SYSTEM_PROMPT + TutorChatService.DATE_NOTE + ChitchatGuard.NUDGE_INSTRUCTION);
+        Map<String, Object> out = header(suiteName, LlmPurpose.TUTOR_CHAT,
+                TutorChatService.SYSTEM_PROMPT + persona.tone() + TutorChatService.DATE_NOTE + ChitchatGuard.NUDGE_INSTRUCTION);
+        out.put("persona", persona.id());
         out.put("judge_model", router.tierSettings(router.tierFor(LlmPurpose.GRADING)).model());
         out.put("judge_prompt_sha256", EvalSupport.sha256Short(TutorReplyJudge.SYSTEM_PROMPT));
         out.put("summary", summary);
         out.put("cases", results);
-        List<String> diffs = EvalSupport.saveAndCompare("tutor-reply", out);
+        List<String> diffs = EvalSupport.saveAndCompare(suiteName, out);
 
         System.out.println("\n=== tutor-reply: " + summary);
         for (Map<String, Object> r : results) {

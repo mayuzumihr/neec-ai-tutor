@@ -50,6 +50,10 @@ public class ConversationTurn {
     @Enumerated(EnumType.STRING)
     private Stage stage;
 
+    /** 返答した先生（先生の返答だけ） */
+    @Column
+    private String persona;
+
     @Column(name = "created_at", nullable = false, insertable = false, updatable = false)
     private Instant createdAt;
 
@@ -66,8 +70,9 @@ public class ConversationTurn {
     }
 
     static ConversationTurn assistant(Long conversationId, String content, Status status, boolean learningNudge,
-                                      String model, Integer inputTokens, Integer outputTokens) {
+                                      String model, Integer inputTokens, Integer outputTokens, String persona) {
         ConversationTurn t = new ConversationTurn();
+        t.persona = persona;
         t.conversationId = conversationId;
         t.role = Role.ASSISTANT;
         t.content = content;
@@ -93,6 +98,7 @@ public class ConversationTurn {
     public Integer getOutputTokens() { return outputTokens; }
     public Intent getIntent() { return intent; }
     public Stage getStage() { return stage; }
+    public String getPersona() { return persona; }
 
     ConversationTurn inStage(Stage stage) {
         this.stage = stage;

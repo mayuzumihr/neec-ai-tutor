@@ -97,10 +97,19 @@ public class ConversationService {
     public ConversationTurn appendAssistantTurn(Long conversationId, String content, ConversationTurn.Status status,
                                                 boolean learningNudge, String model, Integer inputTokens,
                                                 Integer outputTokens, List<TurnSource> turnSources) {
+        return appendAssistantTurn(conversationId, content, status, learningNudge, model, inputTokens, outputTokens,
+                turnSources, null);
+    }
+
+    /** persona: 返答した先生の id */
+    @Transactional
+    public ConversationTurn appendAssistantTurn(Long conversationId, String content, ConversationTurn.Status status,
+                                                boolean learningNudge, String model, Integer inputTokens,
+                                                Integer outputTokens, List<TurnSource> turnSources, String persona) {
         Conversation conversation = conversations.findById(conversationId).orElse(null);
         if (conversation != null) conversation.touch(null);
         ConversationTurn saved = turns.save(ConversationTurn.assistant(conversationId, content, status, learningNudge,
-                model, inputTokens, outputTokens).inStage(conversation == null ? null : conversation.getStage()));
+                model, inputTokens, outputTokens, persona).inStage(conversation == null ? null : conversation.getStage()));
         turns.flush();
         sources.insertAll(saved.getId(), turnSources);
         return saved;

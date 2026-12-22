@@ -29,6 +29,10 @@ public class AppUser {
     @Column(name = "last_login_at")
     private Instant lastLoginAt;
 
+    /** 選んだ先生（{@link jp.neec.aitutor.persona.Personas}）。NULL は既定の先生 */
+    @Column
+    private String persona;
+
     protected AppUser() {
     }
 
@@ -43,6 +47,10 @@ public class AppUser {
         this.lastLoginAt = Instant.now();
     }
 
+    public void choosePersona(String persona) {
+        this.persona = persona;
+    }
+
     public Long getId() { return id; }
     public String getGoogleSub() { return googleSub; }
     public String getEmail() { return email; }
@@ -50,4 +58,5 @@ public class AppUser {
     public String getRole() { return role; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getLastLoginAt() { return lastLoginAt; }
+    public String getPersona() { return persona; }
 }

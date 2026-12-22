@@ -114,7 +114,7 @@ class StudyApiTests {
                 .map(t -> vector()).toList());
         when(embedder.embedQuery(anyString())).thenReturn(vector());
         when(classifier.classify(anyList(), any())).thenReturn(ConversationTurn.Intent.LEARNING);
-        when(tutor.stream(anyList(), any(), anyBoolean(), anyList(), anyString()))
+        when(tutor.stream(anyList(), any(), anyBoolean(), anyList(), anyString(), any()))
                 .thenReturn(Flux.just(reply("先生の発言")));
         when(drafter.draft(any())).thenReturn(new RubricDrafter.Result(List.of(
                 new Rubric.Criterion("c1", "変数を宣言できる", LEVELS),
@@ -194,7 +194,7 @@ class StudyApiTests {
         assertThat(present).contains("event:stage", "\"stage\":\"PRESENT\"", "event:sources", "event:done");
         ArgumentCaptor<String> study = ArgumentCaptor.forClass(String.class);
         verify(tutor).stream(anyList(), eq(jp.neec.aitutor.tutor.StudyPrompts.opening(Stage.PRESENT)), eq(false),
-                anyList(), study.capture());
+                anyList(), study.capture(), any());
         assertThat(study.getValue()).contains("【学習中の単元】", "変数とループ", "- for 文を書ける", "【今の段階: 提示】");
         assertThat(turns.findByConversationIdOrderByIdAsc(id)).extracting(ConversationTurn::getRole, ConversationTurn::getStage)
                 .containsExactly(org.assertj.core.groups.Tuple.tuple(ConversationTurn.Role.ASSISTANT, Stage.PRESENT));
@@ -248,7 +248,7 @@ class StudyApiTests {
         send(id, "for 文が分かりません");
         verify(tutor, times(1)).stream(anyList(), eq("for 文が分かりません"), anyBoolean(), anyList(),
                 org.mockito.ArgumentMatchers.argThat((String s) -> s.contains("【今の段階: 振り返り】")
-                        && s.contains("変数を宣言できる: 3/3") && s.contains("for 文を書ける: 評価なし")));
+                        && s.contains("変数を宣言できる: 3/3") && s.contains("for 文を書ける: 評価なし")), any());
     }
 
     @Test

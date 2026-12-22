@@ -9,6 +9,8 @@ import jp.neec.aitutor.guard.ChitchatGuard;
 import jp.neec.aitutor.llm.LlmPurpose;
 import jp.neec.aitutor.llm.LlmRouter;
 import jp.neec.aitutor.material.ChunkRepository;
+import jp.neec.aitutor.persona.Persona;
+import jp.neec.aitutor.persona.Personas;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -63,14 +65,19 @@ public class TutorChatService {
         this.clock = clock;
     }
 
-    /** 今回の返答に使うシステムプロンプト（基本の指示 + 今日の日付 + 参考資料 + 必要なら学習へ戻す指示） */
+    /** 今回の返答に使うシステムプロンプト（基本の指示 + 先生の口調 + 今日の日付 + 参考資料 + 必要なら学習へ戻す指示） */
     String systemPrompt(boolean learningNudge, List<ChunkRepository.Hit> sources) {
         return systemPrompt(learningNudge, sources, "");
     }
 
-    /** study: 単元の学習なら、単元と今の段階の指示（{@link StudyPrompts}）。ただの会話なら空 */
     String systemPrompt(boolean learningNudge, List<ChunkRepository.Hit> sources, String study) {
+        return systemPrompt(learningNudge, sources, study, Personas.DEFAULT);
+    }
+
+    /** study: 単元の学習なら、単元と今の段階の指示（{@link StudyPrompts}）。ただの会話なら空。persona: 口調を決める先生 */
+    String systemPrompt(boolean learningNudge, List<ChunkRepository.Hit> sources, String study, Persona persona) {
         return SYSTEM_PROMPT
+                + persona.tone()
                 + DATE_NOTE.formatted(LocalDate.now(clock).format(DATE))
                 + study
                 + sourcesBlock(sources)
@@ -115,13 +122,18 @@ public class TutorChatService {
 
     public Flux<ChatResponse> stream(List<ConversationTurn> history, String userMessage, boolean learningNudge,
                                      List<ChunkRepository.Hit> sources, String study) {
+        return stream(history, userMessage, learningNudge, sources, study, Personas.DEFAULT);
+    }
+
+    public Flux<ChatResponse> stream(List<ConversationTurn> history, String userMessage, boolean learningNudge,
+                                     List<ChunkRepository.Hit> sources, String study, Persona persona) {
         List<Message> messages = history.stream()
                 .filter(t -> !t.getContent().isBlank())
                 .<Message>map(t -> t.getRole() == ConversationTurn.Role.USER
                         ? new UserMessage(t.getContent())
                         : new AssistantMessage(t.getContent()))
                 .toList();
-        return chatClient.prompt().system(systemPrompt(learningNudge, sources, study))
+        return chatClient.prompt().system(systemPrompt(learningNudge, sources, study, persona))
                 .messages(messages).user(userMessage).stream().chatResponse();
     }
 }
