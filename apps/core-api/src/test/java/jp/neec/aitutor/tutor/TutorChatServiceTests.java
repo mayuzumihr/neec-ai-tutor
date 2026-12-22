@@ -32,7 +32,10 @@ class TutorChatServiceTests {
     void codeWithBracesIsSentVerbatim() {
         ChatModel model = mock(ChatModel.class);
         when(model.getOptions()).thenReturn(org.springframework.ai.chat.prompt.ChatOptions.builder().build());
-        when(model.stream(any(org.springframework.ai.chat.prompt.Prompt.class))).thenReturn(reactor.core.publisher.Flux.empty());
+        when(model.stream(any(org.springframework.ai.chat.prompt.Prompt.class))).thenReturn(
+                reactor.core.publisher.Flux.just(new org.springframework.ai.chat.model.ChatResponse(java.util.List.of(
+                        new org.springframework.ai.chat.model.Generation(
+                                new org.springframework.ai.chat.messages.AssistantMessage("返答"))))));
         String code = "public class A { void f() { String s = \"{name}\"; } } これはなぜ動かない？";
         var history = java.util.List.of(turn(jp.neec.aitutor.conversation.ConversationTurn.Role.ASSISTANT, "Map<String, {K}> の例です"));
 

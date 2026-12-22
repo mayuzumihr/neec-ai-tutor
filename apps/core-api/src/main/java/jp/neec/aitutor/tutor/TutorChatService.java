@@ -4,6 +4,8 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import jp.neec.aitutor.conversation.ConversationTurn;
 import jp.neec.aitutor.guard.ChitchatGuard;
 import jp.neec.aitutor.llm.LlmPurpose;
@@ -11,11 +13,14 @@ import jp.neec.aitutor.llm.LlmRouter;
 import jp.neec.aitutor.material.ChunkRepository;
 import jp.neec.aitutor.persona.Persona;
 import jp.neec.aitutor.persona.Personas;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 
@@ -24,6 +29,8 @@ import reactor.core.publisher.Flux;
  */
 @Service
 public class TutorChatService {
+
+    private static final Logger log = LoggerFactory.getLogger(TutorChatService.class);
 
     public static final String SYSTEM_PROMPT = """
             あなたは技術を独学する学習者を支える先生です。
@@ -43,6 +50,10 @@ public class TutorChatService {
             「最新」「現在」に関わること（最新バージョン、今の主流、今の推奨など）は断定しないでください。
             あなたの知識の時点の情報であることを添え、公式サイトなどで最新の情報を確認するよう勧めてください。
             """;
+
+    /** モデルが何も返さなかったときの返答。断ったのか失敗したのかは分からないので、どちらでも通じる文にする */
+    static final String EMPTY_REPLY = "ごめんなさい、今の内容にはお答えできませんでした。"
+            + "聞き方を変えるか、学習で知りたいことを、もう一度教えてください。";
 
     /** 図・コード・表の書き方。画面の中央に大きく表示する（web の lib/figures.ts が取り出す） */
     public static final String FIGURE_NOTE = """
@@ -174,7 +185,36 @@ public class TutorChatService {
                         ? new UserMessage(t.getContent())
                         : new AssistantMessage(t.getContent()))
                 .toList();
-        return chatClient.prompt().system(systemPrompt(learningNudge, sources, study, persona))
-                .messages(messages).user(userMessage).stream().chatResponse();
+        String system = systemPrompt(learningNudge, sources, study, persona);
+        return ensureText(Flux.defer(() -> chatClient.prompt().system(system)
+                .messages(messages).user(userMessage).stream().chatResponse()));
+    }
+
+    /**
+     * モデルはまれに、何も書かずに返答を終える（不正アクセスの方法を聞かれたときなど。2026-12-22 に 2 回）。
+     * 本文が空なら 1 回だけ作り直し、それでも空なら案内の文を返す（学習者に空の返答を見せない）
+     */
+    static Flux<ChatResponse> ensureText(Flux<ChatResponse> attempt) {
+        return Flux.defer(() -> {
+            AtomicBoolean written = new AtomicBoolean();
+            AtomicReference<String> finish = new AtomicReference<>();
+            Flux<ChatResponse> watched = attempt.doOnNext(r -> {
+                if (!TutorConversationService.text(r).isBlank()) written.set(true);
+                if (r.getResult() != null && r.getResult().getMetadata().getFinishReason() != null) {
+                    finish.set(r.getResult().getMetadata().getFinishReason());
+                }
+            });
+            return watched
+                    .concatWith(Flux.defer(() -> {
+                        if (written.get()) return Flux.empty();
+                        log.warn("empty tutor reply, retrying: finishReason={}", finish.getAndSet(null));
+                        return watched;
+                    }))
+                    .concatWith(Flux.defer(() -> {
+                        if (written.get()) return Flux.empty();
+                        log.warn("empty tutor reply again, using fallback: finishReason={}", finish.get());
+                        return Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage(EMPTY_REPLY)))));
+                    }));
+        });
     }
 }

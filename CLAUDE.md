@@ -96,6 +96,7 @@ cd apps/web && npm run dev
 - LLM は今日の日付を知らず、学習データの時点（2024 年頃）を「今」と思い込む。先生役のシステムプロンプトには毎回 `TutorChatService.DATE_NOTE` で今日の日付（`Clock` Bean、Asia/Tokyo）と「最新情報は断定しない」を入れる。日付や「最新」が関わる LLM 呼び出し（判定モデルを含む）を足すときも同様にする
 - 対話 API は SSE（イベント `user` → `delta`×n → `done`、失敗時 `error`）。POST なので web は `EventSource` ではなく `src/lib/sse.ts` で fetch の本文を読む。返答が途中で切れても `INTERRUPTED` として保存する
 - **SSE の応答には `Cache-Control: no-transform` が必須**（`ConversationController.sse`）。ないと web（Next.js）の中継が gzip 圧縮のために返答をためてしまい、少しずつ届かない（2026-12-22 に発見。1 文目の読み上げが約 0.9 秒遅れていた）。curl は既定で圧縮を求めないので、確かめるときは `Accept-Encoding: gzip` を付ける
+- モデルはまれに本文が空のまま返答を終える（不正アクセスの方法を聞かれたときの評価で 2 回。直接 40 回送っても再現せず、原因は不明）。`TutorChatService.ensureText` が 1 回だけ作り直し、それでも空なら案内の文を返す。起きたときはログ `empty tutor reply` に終了理由が残る
 - 雑談ガード: 学習者の発話を LEARNING / CONSULTATION / CHITCHAT に分類して `conversation_turn.intent` に保存。CHITCHAT の連続数（LEARNING で 0 に戻る、CONSULTATION・未分類は数えない）が `tutor.guard.chitchat-threshold`（既定 3）の倍数になった返答だけ、学習へ戻す指示を足す（`learning_nudge`）。促す可能性がないときは分類を返答と並行して行い後から保存する（返答開始が約 1 秒遅れるのを避けるため）
 - 一度どこかに適用したマイグレーションは編集しない（Flyway の checksum 検証で起動失敗する）。ローカル DB は `psql -h db -U tutor -d tutor`（`DB_PASSWORD` は環境変数にある）。テストもこのローカル DB に書き込む
 - プロンプト・モデル・思考量を変えたら `/evals` を実行して前回と比べる（`RUN_EVALS=true ./mvnw test -Dtest=EvalsTests`、詳細は `evals/README.md`）。結果は `evals/results/`（gitignore 済み）。**採点（`Grader`・用途 GRADING・PREMIUM 階層）を変えたら `#grading` を必ず実行する**（評価は正式な成績のため）
