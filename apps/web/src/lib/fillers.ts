@@ -1,65 +1,37 @@
-// 会話モードで返答を待つ間に、先生が声だけで返す言葉（画面には出さず、保存もしない）。
-// 同意や正解に聞こえる言葉（「うん」「そうだね」「いいね」など）は入れない。学習者の答えへの正誤と受け取られるため。
-// 「ふむふむ」「ほうほう」は、先生の声によって「うんうん」「はあはあ」に聞こえる（実測）。足すときは実際の声で確かめる。
+// 会話モードで返答を待つ間の、先生の間（ま）の取り方。画面には出さず、保存もしない。
+// 言葉が多いとテンポが悪くなるので、ふだんは小さな息か短い「んー」だけにし、長くかかるときだけ一言だけ言う。
 
-export type FillerSet = {
-  /** 発言のすぐ後に返す短い相づち */
-  ack: readonly string[];
-  /** 返答がまだ来ないときの、つなぎの言葉（約 2 秒まで。長いと返答を待たせる） */
-  think: readonly string[];
-  /** 参考にする資料が見つかったときだけ使う、つなぎの言葉 */
-  source: readonly string[];
-  /** さらに長くかかっているとき */
-  wait: readonly string[];
+/** 声の種類ごとの、音の大きさ（返答の声を 1 とする）と長さの上限（秒） */
+export type Filler = { text: string; volume: number; maxSec: number };
+
+// [breath] は読み上げモデルへの指示で、息の音になる（読み上げられない）。声と同じ大きさで届くので小さくする
+const BREATHS: Filler[] = ["[breath]", "[short breath]"].map((text) => ({ text, volume: 0.3, maxSec: 0.6 }));
+const HUMS: Filler[] = ["んー。", "んー…"].map((text) => ({ text, volume: 0.55, maxSec: 0.8 }));
+const word = (text: string): Filler => ({ text, volume: 0.9, maxSec: 2 });
+
+const WORDS: Record<string, string[]> = {
+  aoi: ["そうですね…", "えーっと…"],
+  hina: ["そうねー…", "えーっとね…"],
+  shizuku: ["そうですね…", "えーっと…"],
+  ren: ["そうですね…", "えーっと…"],
+  sota: ["そうだな…", "えーっと…"],
+  itsuki: ["そうだね…", "えーっとね…"],
 };
+const NEUTRAL_WORD = "えーっと…";
 
-const FILLERS: Record<string, FillerSet> = {
-  aoi: {
-    ack: ["はい。", "なるほど。", "えっと。", "えーっと。", "はい、なるほど。"],
-    think: ["少し考えますね。", "ちょっと整理しますね。", "少し待ってくださいね。"],
-    source: ["資料を見てみますね。", "資料を確認しますね。"],
-    wait: ["もう少し待ってくださいね。", "お待たせしています。"],
-  },
-  hina: {
-    ack: ["はーい。", "なるほどね。", "えっとね。", "えーっとね。", "なるほど、なるほど。"],
-    think: ["ちょっと考えるね。", "どう話そうかな。", "ちょっと待ってね。"],
-    source: ["資料を見てみるね。", "資料をのぞいてみるね。"],
-    wait: ["もうちょっと待ってね。", "ごめんね、もう少しだけ。"],
-  },
-  shizuku: {
-    ack: ["はい。", "なるほど。", "えーっと。", "はい、なるほど。", "はい、えっと。"],
-    think: ["少し考えてみますね。", "どうお話ししましょうか。", "少し待ってくださいね。"],
-    source: ["資料を見てみますね。", "資料を開いてみますね。"],
-    wait: ["もう少しだけ、待ってくださいね。", "お待たせして、ごめんなさいね。"],
-  },
-  ren: {
-    ack: ["はい。", "なるほど。", "承知しました。", "分かりました。", "はい、なるほど。"],
-    think: ["少し考えます。", "整理します。", "少しお待ちください。"],
-    source: ["資料を確認します。", "資料を見てみます。"],
-    wait: ["もう少しお待ちください。", "お待たせしています。"],
-  },
-  sota: {
-    ack: ["はい。", "なるほどな。", "えーっと。", "えっとな。", "おう、なるほど。"],
-    think: ["ちょっと考えるな。", "どう話すかな。", "ちょっと待ってくれよ。"],
-    source: ["資料を見てみるな。", "資料、確認するぜ。"],
-    wait: ["もうちょっと待ってくれ。", "ごめんな、もう少しだけ。"],
-  },
-  itsuki: {
-    ack: ["はい。", "なるほどね。", "えっとね。", "えーっとね。", "そっか。"],
-    think: ["ちょっと考えるね。", "どう話そうかな。", "少し待っててね。"],
-    source: ["資料を見てみるね。", "資料を開いてみるね。"],
-    wait: ["もう少しだけ待っててね。", "お待たせして、ごめんね。"],
-  },
-};
+export type FillerSet = { soft: Filler[]; words: Filler[] };
 
-/** 先生ごとの言葉。確認の段階では、正誤に聞こえないよう「はい。」と待ってもらう言葉だけにする */
+/**
+ * 先生ごとの間の取り方。確認の段階では、正誤に聞こえないようにする
+ * （「んー」は誤りに、「そうですね」は正解に聞こえるので、息と「えーっと」だけ）
+ */
 export function fillersFor(persona: string | null, check = false): FillerSet {
-  const set = FILLERS[persona ?? "aoi"] ?? FILLERS.aoi;
-  return check ? { ack: ["はい。"], think: set.wait.slice(0, 1), source: [], wait: set.wait.slice(1) } : set;
+  if (check) return { soft: BREATHS, words: [word(NEUTRAL_WORD)] };
+  return { soft: [...BREATHS, ...HUMS], words: (WORDS[persona ?? "aoi"] ?? WORDS.aoi).map(word) };
 }
 
-/** 作っておく声の一覧（すぐ使うものから順に） */
-export function allFillers(persona: string | null): string[] {
-  const set = fillersFor(persona);
-  return [...new Set(["はい。", ...set.ack, ...set.think, ...set.source, ...set.wait])];
+/** 作っておく声の一覧 */
+export function allFillers(persona: string | null): Filler[] {
+  const { soft, words } = fillersFor(persona);
+  return [...soft, ...words, ...(words.some((w) => w.text === NEUTRAL_WORD) ? [] : [word(NEUTRAL_WORD)])];
 }

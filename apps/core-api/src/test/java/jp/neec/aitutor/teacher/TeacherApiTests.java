@@ -141,7 +141,7 @@ class TeacherApiTests {
         String csv = mvc.perform(get("/api/teacher/grades.csv").with(teacher)).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
         assertThat(csv).startsWith("\uFEFF学生,メール,単元");
-        List<String> rows = csv.lines().filter(l -> l.contains(String.valueOf(cid)) && l.contains("Git の基本")).toList();
+        List<String> rows = csv.lines().filter(l -> l.contains(",git.md," + cid + ",")).toList();
         assertThat(rows).hasSize(2);
         assertThat(rows.get(0)).startsWith("'" + studentName).contains(",1,,1,1,6,1,");
         assertThat(rows.get(1)).contains(",2,○,1,5,6,0,").contains("add と commit の違いを説明できる: 3/3");

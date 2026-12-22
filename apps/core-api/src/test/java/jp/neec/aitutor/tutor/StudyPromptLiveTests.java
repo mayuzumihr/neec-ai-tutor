@@ -48,7 +48,9 @@ class StudyPromptLiveTests {
         assertThat(check).doesNotContain("--oneline").doesNotContain("正解", "違って", "違います", "惜し", "別のオプション", "その通り")
                 .contains("受け取り");
 
-        assertThat(say(Stage.LECTURE, "git add って何ですか", TutorChatService.VOICE_NOTE).length()).isLessThan(250);
+        // 図やコードは読み上げないので、声に出す部分だけを数える
+        String lecture = say(Stage.LECTURE, "git add って何ですか", TutorChatService.VOICE_NOTE);
+        assertThat(lecture.replaceAll("(?s)```.*?(```|$)", "").strip().length()).isLessThan(250);
     }
 
     @Test

@@ -1,15 +1,15 @@
 // 先生の返答の読み上げ。ストリーミング中の返答を文の区切り（。！？ 改行）ごとに /api/voice/speech/stream へ送り、
 // 届いた分から順に再生する（16bit PCM、24kHz モノラル）。
 import { apiFetch } from "./api";
-import type { FillerSet } from "./fillers";
+import type { Filler, FillerSet } from "./fillers";
 
 const RATE = 24000;
 const LEAD_SEC = 0.08; // 最初の音の前に置く余裕（途切れを防ぐ）
-const FILLER_PAUSE_SEC = 0.25; // 相づちと返答の間
-const FILLER_WORKERS = 3; // 相づちの声を同時にいくつ作るか
-const THINK_SEC = 2; // この時間、返答の文字が届かなければ、つなぎの言葉を足す
-const WAIT_SEC = 6; // さらに待たせているとき
-const RECENT_FILLERS = 6; // 続けて使わないように覚えておく数
+const FILLER_PAUSE_SEC = 0.15; // つなぎの一言と返答の間
+const FILLER_WORKERS = 3; // 間の声を同時にいくつ作るか
+const SOFT_SEC = 0.7; // この時間、返答の文字が届かなければ、小さな息か「んー」（しないこともある）
+const SOFT_RATE = 0.7; // 息や「んー」を入れる割合。毎回だとくどい
+const WORD_SEC = 3.5; // 長くかかっているとき、一言だけ
 const SILENCE = 0.01; // これより小さい音は無音とみなす
 const CHARS_PER_SEC = 7; // 読む速さの目安（文の声が届き終わるまでの位置の見積もり）
 const FENCE = /```/g;
@@ -34,9 +34,9 @@ export class Speaker {
   private spoken = 0;
   private muted = false;
   private fillers = new Map<string, AudioBuffer>();
-  private recentFillers: string[] = [];
+  private lastFiller = "";
+  private soft: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
   private fillerTimers: ReturnType<typeof setTimeout>[] = [];
-  private sourceFound = false;
 
   /** ブラウザの自動再生の制限を外す。クリックなど利用者の操作の中で呼ぶ */
   unlock() {
@@ -86,24 +86,24 @@ export class Speaker {
     if (this.enabled) this.enqueue(text, -1);
   }
 
-  /** 相づちの声を先に作っておく（使うときにすぐ鳴らせるように）。先頭から少しずつ作る。失敗したものは使わないだけ */
-  async prepareFillers(texts: readonly string[]) {
+  /** 間の声を先に作っておく（使うときにすぐ鳴らせるように）。先頭から少しずつ作る。失敗したものは使わないだけ */
+  async prepareFillers(fillers: readonly Filler[]) {
     const persona = this.persona;
-    const rest = texts.filter((text) => !this.fillers.has(`${persona}|${text}`));
+    const rest = fillers.filter((f) => !this.fillers.has(`${persona}|${f.text}`));
     const worker = async () => {
       // 先生を替えたら、残りは作らない
-      for (let text = rest.shift(); text && persona === this.persona; text = rest.shift()) {
+      for (let f = rest.shift(); f && persona === this.persona; f = rest.shift()) {
         try {
           const res = await apiFetch("/api/voice/speech/stream", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text, persona }),
+            body: JSON.stringify({ text: f.text, persona }),
           });
           if (!res.ok || res.status === 204 || !this.ctx) continue;
           const samples = trimEnd(trimStart(toSamples(new Uint8Array(await res.arrayBuffer()))));
-          if (samples.length > 0) this.fillers.set(`${persona}|${text}`, this.toBuffer(samples));
+          if (samples.length > 0) this.fillers.set(`${persona}|${f.text}`, this.toBuffer(soften(samples, f)));
         } catch {
-          // 相づちなしで続ける
+          // 間の声なしで続ける
         }
       }
     };
@@ -111,41 +111,61 @@ export class Speaker {
   }
 
   /**
-   * 返答を待つ間の相づち。すぐに短く返し、返答の文字がまだ届かなければ、つなぎの言葉を足す。
-   * 文字が届いた後は足さない（返答の声を待たせないため）。begin の後に呼ぶ
+   * 返答を待つ間を取る。すぐには声を出さず、少し間があいたら小さな息か「んー」、長くかかるときだけ一言。
+   * 返答の文字が届いた後は何も足さない。begin の後に呼ぶ
    */
   waitWith(set: FillerSet) {
     if (!this.enabled || !this.ctx) return;
-    this.sourceFound = false;
-    this.playFiller(set.ack);
-    const later = (sec: number, texts: () => readonly string[]) =>
+    const later = (sec: number, play: () => void) =>
       this.fillerTimers.push(
         setTimeout(() => {
-          if (!this.text && !this.muted) this.playFiller(texts());
+          if (!this.text && !this.muted) play();
         }, sec * 1000),
       );
-    later(THINK_SEC, () => (this.sourceFound && set.source.length > 0 ? set.source : set.think));
-    later(WAIT_SEC, () => set.wait);
+    later(SOFT_SEC, () => {
+      const buffer = Math.random() < SOFT_RATE ? this.pickFiller(set.soft) : null;
+      if (buffer) this.playSoft(buffer);
+    });
+    later(WORD_SEC, () => {
+      const buffer = this.pickFiller(set.words);
+      if (!buffer) return;
+      void this.schedule(buffer);
+      this.nextAt += FILLER_PAUSE_SEC;
+    });
   }
 
-  /** 参考にする資料が見つかった（つなぎの言葉を資料のものにする） */
-  noteSource() {
-    this.sourceFound = true;
+  /** 用意できているものから、前回と違うものを選ぶ */
+  private pickFiller(fillers: readonly Filler[]): AudioBuffer | null {
+    const ready = fillers.filter((f) => this.fillers.has(`${this.persona}|${f.text}`));
+    const fresh = ready.filter((f) => f.text !== this.lastFiller);
+    const pool = fresh.length > 0 ? fresh : ready;
+    if (pool.length === 0) return null;
+    this.lastFiller = pool[Math.floor(Math.random() * pool.length)].text;
+    return this.fillers.get(`${this.persona}|${this.lastFiller}`)!;
   }
 
-  /** 用意できているものから、最近使っていないものを選んで鳴らす */
-  private playFiller(texts: readonly string[]) {
-    const ready = texts.filter((t) => this.fillers.has(`${this.persona}|${t}`));
-    if (ready.length === 0) return;
-    const fresh = ready.filter((t) => !this.recentFillers.includes(t));
-    // 全部使ったばかりなら、いちばん前に使ったもの
-    const text =
-      fresh.length > 0
-        ? fresh[Math.floor(Math.random() * fresh.length)]
-        : this.recentFillers.find((t) => ready.includes(t))!;
-    this.recentFillers = [...this.recentFillers.filter((t) => t !== text), text].slice(-RECENT_FILLERS);
-    this.schedule(this.fillers.get(`${this.persona}|${text}`)!);
-    this.nextAt += FILLER_PAUSE_SEC;
+  /** 息や「んー」。返答の声の順番には入れず、返答が来たら引っ込める（hushSoft） */
+  private playSoft(buffer: AudioBuffer) {
+    const ctx = this.ctx!;
+    const source = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    source.buffer = buffer;
+    source.connect(gain).connect(ctx.destination);
+    source.start();
+    this.soft = { source, gain };
+    this.sources.add(source);
+    source.onended = () => {
+      this.sources.delete(source);
+      if (this.soft?.source === source) this.soft = null;
+    };
+  }
+
+  private hushSoft() {
+    if (!this.soft || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.soft.gain.gain.setTargetAtTime(0, now, 0.02);
+    this.soft.source.stop(now + 0.1);
+    this.soft = null;
   }
 
   /** 試し聞き。読み上げがオフでも、指定した先生の声で 1 回だけ読む */
@@ -279,6 +299,7 @@ export class Speaker {
   /** 前の音のすぐ後ろへ予約する。鳴り終わると解決する Promise を返す */
   private schedule(buffer: AudioBuffer): Promise<void> {
     const ctx = this.ctx!;
+    this.hushSoft();
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(ctx.destination);
@@ -326,4 +347,12 @@ function trimStart(samples: Float32Array<ArrayBuffer>): Float32Array<ArrayBuffer
 function trimEnd(samples: Float32Array<ArrayBuffer>): Float32Array<ArrayBuffer> {
   const last = samples.findLastIndex((v) => Math.abs(v) > SILENCE);
   return samples.slice(0, last + 1 + RATE * 0.05);
+}
+
+/** 間の声を、決めた大きさと長さにする。切るときは、最後の 0.15 秒で小さくしていく */
+function soften(samples: Float32Array<ArrayBuffer>, { volume, maxSec }: Filler): Float32Array<ArrayBuffer> {
+  const out = samples.slice(0, maxSec * RATE);
+  const fade = out.length < samples.length ? RATE * 0.15 : 0;
+  for (let i = 0; i < out.length; i++) out[i] *= volume * Math.min(1, fade ? (out.length - i) / fade : 1);
+  return out;
 }

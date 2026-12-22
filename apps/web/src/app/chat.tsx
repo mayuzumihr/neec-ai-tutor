@@ -304,7 +304,7 @@ export default function Chat({
   });
   useEffect(() => () => listenerRef.current?.stop(), []);
 
-  // 会話モードの間は、選んでいる先生の声で相づちを用意しておく
+  // 会話モードの間は、選んでいる先生の声で、間を取る息などを用意しておく
   useEffect(() => {
     if (convOn && speakerRef.current) {
       speakerRef.current.persona = persona;
@@ -535,7 +535,7 @@ export default function Chat({
     ]);
     const voice = speaker();
     voice.begin();
-    // 会話モードでは、返答を待つ間に相づちやつなぎの言葉を返す（先生ごとに違う）
+    // 会話モードでは、返答を待つ間に、小さな息などで間を取る（長くかかるときだけ一言）
     if (withUser && convOn) voice.waitWith(fillersFor(persona, current?.stage === "CHECK"));
     try {
       const res = await apiFetch(url, {
@@ -560,7 +560,6 @@ export default function Chat({
             ),
           );
         } else if (ev.event === "sources") {
-          if (data.sources.length > 0) voice.noteSource();
           updateLast((t) => ({ ...t, sources: data.sources }));
         } else if (ev.event === "delta") {
           updateLast((t) => ({ ...t, content: t.content + data.text }));
