@@ -1,9 +1,12 @@
 "use client";
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import type { MermaidConfig } from "mermaid";
-import { type Figure, tableRows } from "@/lib/figures";
+import { type Figure, type FigureKind, tableRows } from "@/lib/figures";
+import { parsePlot, type Plot } from "@/lib/plot";
+import MathText, { Tex } from "./math-text";
+import PlotChart from "./plot-chart";
 
-const ICONS = { code: "⌨", diagram: "🔀", table: "▦" } as const;
+const ICONS: Record<FigureKind, string> = { code: "⌨", diagram: "🔀", table: "▦", math: "∑", plot: "📈", drawing: "🖼" };
 
 /** 会話に出てきたコード・図・表を中央に大きく出す。右の列は、先生の顔の小窓と一覧 */
 export default function FigureBoard({
@@ -48,12 +51,20 @@ export default function FigureBoard({
         <div className="min-h-0 flex-1 overflow-auto text-gray-900" tabIndex={0}>
           {current.kind === "code" && <Code body={current.body} px={textPx} />}
           {current.kind === "table" && <Table body={current.body} px={textPx} />}
-          {current.kind === "diagram" &&
-            (current.open ? (
-              <p className="p-6 text-gray-500">図を描いています…</p>
-            ) : (
-              <Diagram key={current.id} source={current.body} label={current.label} px={textPx} />
-            ))}
+          {current.kind !== "code" && current.kind !== "table" && current.open && (
+            <p className="p-6 text-gray-500">描いています…</p>
+          )}
+          {!current.open && current.kind === "math" && (
+            <div className="flex min-h-full w-max min-w-full items-center justify-center p-6" style={{ fontSize: textPx * 1.8 }}>
+              <Tex key={current.id} tex={current.body} display />
+            </div>
+          )}
+          {!current.open && current.kind === "plot" && <PlotView key={current.id} source={current.body} label={current.label} px={textPx} />}
+          {!current.open && current.kind === "drawing" && <Drawing key={current.id} source={current.body} label={current.label} px={textPx} />}
+          {current.kind === "diagram" && !current.open && (
+
+            <Diagram key={current.id} source={current.body} label={current.label} px={textPx} />
+          )}
         </div>
       </section>
       {/* スマホでは上の段に、一覧を横に並べ、右端に先生の顔を出す */}
@@ -104,7 +115,7 @@ function Table({ body, px }: { body: string; px: number }) {
           <tr>
             {head.map((c, i) => (
               <th key={i} className={cell}>
-                {c}
+                <MathText text={c} />
               </th>
             ))}
           </tr>
@@ -114,7 +125,7 @@ function Table({ body, px }: { body: string; px: number }) {
             <tr key={i}>
               {r.map((c, j) => (
                 <td key={j} className={cell}>
-                  {c}
+                  <MathText text={c} />
                 </td>
               ))}
             </tr>
@@ -125,12 +136,14 @@ function Table({ body, px }: { body: string; px: number }) {
   );
 }
 
+const FONT = '"Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI", Meiryo, sans-serif';
+
 const MERMAID_CONFIG: MermaidConfig = {
   startOnLoad: false,
   securityLevel: "strict",
   theme: "base",
   themeVariables: {
-    fontFamily: '"Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI", Meiryo, sans-serif',
+    fontFamily: FONT,
     fontSize: "16px",
     textColor: "#1e293b",
     lineColor: "#64748b",
@@ -176,7 +189,6 @@ function withMarks(text: string): string {
 /** Mermaid の図。描けない書き方だったときは、元の文字をそのまま見せる */
 function Diagram({ source, label, px }: { source: string; label: string; px: number }) {
   const box = useRef<HTMLDivElement>(null);
-  const [large, setLarge] = useState(false);
   const [state, setState] = useState<{ url: string; width: number; height: number } | "drawing" | "failed">("drawing");
   useEffect(() => {
     let alive = true;
@@ -216,15 +228,25 @@ function Diagram({ source, label, px }: { source: string; label: string; px: num
     );
   }
   if (state === "failed") {
-    return (
-      <>
-        <p className="px-4 pt-3 text-sm text-amber-700">図にできなかったので、元の書き方のまま表示しています。</p>
-        <Code body={source} px={px} />
-      </>
-    );
+    return <Failed source={source} px={px} />;
   }
+  return <Picture {...state} label={label} />;
+}
+
+function Failed({ source, px }: { source: string; px: number }) {
+  return (
+    <>
+      <p className="px-4 pt-3 text-sm text-amber-700">図にできなかったので、元の書き方のまま表示しています。</p>
+      <Code body={source} px={px} />
+    </>
+  );
+}
+
+/** 絵を枠いっぱいに出す。「拡大」で元の大きさより大きくする */
+function Picture({ url, width, height, label }: { url: string; width: number; height: number; label: string }) {
+  const [large, setLarge] = useState(false);
   // スマホでは、字が読めなくなるまでは縮めない（はみ出した分は指で動かして見る）
-  const least = { "--w": `${state.width * 0.8}px`, "--h": `${state.height * 0.8}px` } as CSSProperties;
+  const least = { "--w": `${width * 0.8}px`, "--h": `${height * 0.8}px` } as CSSProperties;
   return (
     <>
       {/* 高さ 0 で置き、図をスクロールしても右上に残す */}
@@ -239,9 +261,9 @@ function Diagram({ source, label, px }: { source: string; label: string; px: num
       </div>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
-        src={state.url}
+        src={url}
         alt={label}
-        style={large ? { width: state.width * 1.25, height: state.height * 1.25 } : least}
+        style={large ? { width: width * 1.25, height: height * 1.25 } : least}
         className={
           large
             ? "mx-auto max-w-none p-4"
@@ -250,6 +272,91 @@ function Diagram({ source, label, px }: { source: string; label: string; px: num
       />
     </>
   );
+}
+
+/** 先生が書いた SVG。ページに直接埋め込まず画像として出すので、中のスクリプトや外部の読み込みは動かない */
+function Drawing({ source, label, px }: { source: string; label: string; px: number }) {
+  const [state, setState] = useState<{ url: string; width: number; height: number } | "drawing" | "failed">("drawing");
+  useEffect(() => {
+    let alive = true;
+    fitDrawing(source)
+      .then((s) => alive && setState(s))
+      .catch(() => alive && setState("failed"));
+    return () => {
+      alive = false;
+    };
+  }, [source]);
+  if (state === "drawing") return <p className="p-6 text-gray-500">描いています…</p>;
+  if (state === "failed") return <Failed source={source} px={px} />;
+  return <Picture {...state} label={label} />;
+}
+
+/** 絵の範囲（viewBox）を直す。LLM は位置の計算を誤り、端がはみ出して切れることがあるので、実際に描かれた範囲まで広げる */
+async function fitDrawing(source: string): Promise<{ url: string; width: number; height: number }> {
+  const text = /<svg[^>]*\sxmlns=/.test(source) ? source : source.replace(/<svg/, '<svg xmlns="http://www.w3.org/2000/svg"');
+  const doc = new DOMParser().parseFromString(text, "image/svg+xml");
+  const svg = doc.documentElement;
+  if (doc.querySelector("parsererror") || svg.localName !== "svg") throw new Error("SVG として読めません");
+  doc.querySelectorAll("script, style, foreignObject, image, iframe, a").forEach((e) => e.remove());
+  const given = svg.getAttribute("viewBox")?.trim().split(/[ ,]+/).map(Number) ?? [];
+  let [x, y, width, height] =
+    given.length === 4 && given.every(Number.isFinite) && given[2] > 0 && given[3] > 0
+      ? given
+      : [0, 0, parseFloat(svg.getAttribute("width") ?? "") || 800, parseFloat(svg.getAttribute("height") ?? "") || 450];
+  if (!svg.hasAttribute("font-family")) svg.setAttribute("font-family", FONT);
+  const apply = () => {
+    svg.setAttribute("viewBox", `${x} ${y} ${width} ${height}`);
+    svg.setAttribute("width", String(width));
+    svg.setAttribute("height", String(height));
+  };
+  apply();
+  const drawn = await measure(new XMLSerializer().serializeToString(svg));
+  if (drawn) {
+    // 広げすぎると小さくなるので、元の大きさの半分まで
+    const left = Math.max(Math.min(x, drawn.x - 8), x - width / 2);
+    const top = Math.max(Math.min(y, drawn.y - 8), y - height / 2);
+    width = Math.min(Math.max(x + width, drawn.x + drawn.width + 8), x + width * 1.5) - left;
+    height = Math.min(Math.max(y + height, drawn.y + drawn.height + 8), y + height * 1.5) - top;
+    [x, y] = [left, top];
+    apply();
+  }
+  return { url: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(svg))}`, width, height };
+}
+
+/** 描かれる範囲を測る。スクリプトも通信も動かない、見えない枠（sandbox と CSP）の中で行う */
+function measure(svg: string): Promise<{ x: number; y: number; width: number; height: number } | null> {
+  return new Promise((resolve) => {
+    const frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", "allow-same-origin"); // allow-scripts は付けない
+    frame.setAttribute("aria-hidden", "true");
+    frame.tabIndex = -1;
+    frame.style.cssText = "position:fixed;left:-9999px;top:0;width:800px;height:600px;border:0;visibility:hidden";
+    const finish = (box: DOMRect | null) => {
+      clearTimeout(timer);
+      frame.remove();
+      resolve(box && box.width > 0 && box.height > 0 ? { x: box.x, y: box.y, width: box.width, height: box.height } : null);
+    };
+    const timer = setTimeout(() => finish(null), 2000);
+    frame.onload = () => {
+      try {
+        finish(frame.contentDocument?.querySelector("svg")?.getBBox() ?? null);
+      } catch {
+        finish(null);
+      }
+    };
+    frame.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">${svg}`;
+    document.body.append(frame);
+  });
+}
+
+function PlotView({ source, label, px }: { source: string; label: string; px: number }) {
+  let plot: Plot | null = null;
+  try {
+    plot = parsePlot(source);
+  } catch {
+    // 書き方が誤っていれば、元の文字を見せる
+  }
+  return plot ? <PlotChart plot={plot} label={label} /> : <Failed source={source} px={px} />;
 }
 
 /** SVG の元の大きさ */

@@ -1,6 +1,7 @@
 // 先生の返答の読み上げ。ストリーミング中の返答を文の区切り（。！？ 改行）ごとに /api/voice/speech/stream へ送り、
 // 届いた分から順に再生する（16bit PCM、24kHz モノラル）。
 import { apiFetch } from "./api";
+import { insideMath } from "./math";
 import type { Filler, FillerSet } from "./fillers";
 
 const RATE = 24000;
@@ -11,6 +12,7 @@ const SOFT_SEC = 0.7; // この時間、返答の文字が届かなければ、�
 const SOFT_RATE = 0.5; // 息を入れる割合。毎回だとくどい
 const WORD_SEC = 5; // 長くかかっているとき、一言だけ
 const SILENCE = 0.01; // これより小さい音は無音とみなす
+const DUCK_VOLUME = 0.25; // 学習者が話し始めたときの、先生の声の大きさ
 const CHARS_PER_SEC = 7; // 読む速さの目安（文の声が届き終わるまでの位置の見積もり）
 const FENCE = /```/g;
 const BOUNDARY = /[。！？!?\n]/g;
@@ -37,12 +39,35 @@ export class Speaker {
   private lastFiller = "";
   private soft: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
   private fillerTimers: ReturnType<typeof setTimeout>[] = [];
+  private out: GainNode | null = null;
 
   /** ブラウザの自動再生の制限を外す。クリックなど利用者の操作の中で呼ぶ */
   unlock() {
     // 断片ごとに変換すると継ぎ目で雑音が出るので、音声と同じ周波数で動かす
     this.ctx ??= new AudioContext({ sampleRate: RATE });
+    if (!this.out) {
+      this.out = this.ctx.createGain();
+      this.out.connect(this.ctx.destination);
+    }
     void this.ctx.resume();
+  }
+
+  /** 学習者が話し始めたかもしれないので、声を小さくする（同時に話すモード）。違ったら戻す */
+  duck(on: boolean) {
+    if (this.ctx && this.out) this.out.gain.setTargetAtTime(on ? DUCK_VOLUME : 1, this.ctx.currentTime, 0.04);
+  }
+
+  /** ここまでに読んだ返答の終わりの方（マイクが拾った先生の声を見分けるため） */
+  recentlySpoken(): string {
+    const now = this.ctx?.currentTime ?? 0;
+    const mark = this.marks.findLast((m) => m.at <= now);
+    return mark ? this.text.slice(Math.max(0, mark.from - 200), mark.to) : "";
+  }
+
+  /** 返答の最後の文を読んでいるか（ここでの「はい」は、相づちではなく答えのことが多い） */
+  inLastSentence(): boolean {
+    const now = this.ctx?.currentTime ?? 0;
+    return this.queue.length === 0 && this.marks.findLast((m) => m.at <= now) === this.marks.at(-1);
   }
 
   /** 新しい返答の読み上げを始める（前の読み上げは止める） */
@@ -177,6 +202,7 @@ export class Speaker {
 
   stop() {
     this.generation++;
+    this.duck(false);
     this.fillerTimers.forEach(clearTimeout);
     this.fillerTimers = [];
     this.queue = [];
@@ -198,7 +224,7 @@ export class Speaker {
         const end = m.index + 1;
         // コードブロックの途中では区切らない（閉じてからまとめて送る。サーバーが読み上げから除く）
         const fences = (this.text.slice(0, this.spoken + end).match(FENCE) ?? []).length;
-        if (fences % 2 === 0) {
+        if (fences % 2 === 0 && !insideMath(this.text, this.spoken + m.index)) {
           cut = end;
           // 最初の 1 文は短く切って先に送る（声は文が長いほど作るのに時間がかかり、話し始めが遅れるため）
           if (this.spoken === 0 && rest.slice(0, end).trim()) break;
@@ -302,7 +328,7 @@ export class Speaker {
     this.hushSoft();
     const source = ctx.createBufferSource();
     source.buffer = buffer;
-    source.connect(ctx.destination);
+    source.connect(this.out ?? ctx.destination);
     // 間に合わなかったとき（最初の音・通信の遅れ）は、少し余裕を持って鳴らし直す
     if (this.nextAt < ctx.currentTime + 0.02) this.nextAt = ctx.currentTime + LEAD_SEC;
     source.start(this.nextAt);

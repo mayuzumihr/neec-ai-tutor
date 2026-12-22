@@ -5,6 +5,7 @@ import { apiFetch } from "@/lib/api";
 import { readSse } from "@/lib/sse";
 import { Speaker } from "@/lib/speaker";
 import { VoiceRecorder } from "@/lib/recorder";
+import { classifyHeard, classifyPartial } from "@/lib/overlap";
 import { VoiceActivityListener } from "@/lib/listener";
 import { type Mood, moodOfReply } from "@/lib/mood";
 import Character from "./character";
@@ -159,10 +160,10 @@ export default function Chat({
   );
 
   // 会話モード: 話し始め・話し終わりを音量で見分け、書き起こして自動で送る。先生が話し終えたらまた聞く。
-  // 先生の読み上げ中に話し始めたら読み上げを止める（割り込み）
   const listenerRef = useRef<VoiceActivityListener | null>(null);
   const [convOn, setConvOn] = useState(false);
-  // 先生の読み上げ中の割り込み。スピーカーだと先生の声を拾って読み上げが途中で止まる（実測）ので、既定はオフ（イヤホン向け）
+  // 同時に話すモード（試作）: 先生の読み上げ中も聞く。話し声らしい音がしたら声を小さくし、書き起こして、
+  // 先生の声の拾いや相づちなら続け、学習者の発言なら止めて答える。既定はオフ
   const [bargeIn, setBargeIn] = useState(false);
   function toggleBargeIn() {
     setBargeIn((on) => {
@@ -174,6 +175,8 @@ export default function Chat({
   const [convPhase, setConvPhase] = useState<"listening" | "hearing" | "transcribing">("listening");
   const [micLevel, setMicLevel] = useState(0);
   const pendingRef = useRef<string | null>(null);
+  // 先生の読み上げ中に始まった発話。said は、そのとき先生が話していた言葉
+  const overlapRef = useRef<{ said: string; last: boolean; decided: boolean } | null>(null);
 
   async function toggleConversation() {
     if (convOn) {
@@ -193,6 +196,12 @@ export default function Chat({
     listener.onUtterance = (wav) => void utteranceHandlers.current.end(wav);
     listener.onEarlyUtterance = (wav) => utteranceHandlers.current.early(wav);
     listener.onEarlyDiscard = discardEarly;
+    listener.onSpeechCancel = () => {
+      overlapRef.current = null;
+      speakerRef.current?.duck(false);
+      setConvPhase((p) => (p === "hearing" ? "listening" : p));
+    };
+    listener.onProbe = (wav) => void utteranceHandlers.current.probe(wav);
     try {
       await listener.start();
     } catch {
@@ -245,22 +254,60 @@ export default function Chat({
     earlyRef.current = null;
   }
 
+  /** 先生の読み上げ中に話し続けている。途中までの中身が学習者の発言なら、話し終わりを待たずに先生を止める */
+  async function onProbe(wav: Blob) {
+    const overlap = overlapRef.current;
+    if (!overlap) return;
+    const heard = await transcribe(wav).catch(() => null);
+    if (!heard || overlapRef.current !== overlap || overlap.decided) return;
+    const kind = classifyPartial(heard.text, overlap.said + (speakerRef.current?.recentlySpoken() ?? ""));
+    if (kind === "unsure") return;
+    if (kind === "echo") {
+      overlapRef.current = null;
+      listenerRef.current?.learnEcho();
+      speakerRef.current?.duck(false);
+      setConvPhase("listening");
+      return;
+    }
+    overlap.decided = true;
+    speakerRef.current?.interrupt();
+  }
+
+  /** 先生の読み上げ中に始まった発話。先生の声の拾いや相づちなら null（先生は話し続ける） */
+  function ownWords(text: string, overlap: { said: string; last: boolean; decided: boolean }): string | null {
+    const s = speakerRef.current;
+    const heard = classifyHeard(text, overlap.said + (s?.recentlySpoken() ?? ""));
+    if (heard.kind === "echo") {
+      listenerRef.current?.learnEcho();
+      return null;
+    }
+    // 最後の文に重なった「はい」は、問いかけへの答えとして送る
+    if (heard.kind === "backchannel") return overlap.last ? text : null;
+    return heard.text;
+  }
+
   async function onUtterance(wav: Blob) {
-    setConvPhase("transcribing");
+    const overlap = overlapRef.current;
+    overlapRef.current = null;
+    // 先生が話し続けている間は、書き起こしを待つ間も聞き続ける
+    setConvPhase(overlap && !overlap.decided ? "listening" : "transcribing");
     const early = earlyRef.current;
     earlyRef.current = null;
     try {
       // 先に始めた分が失敗していたら、もう一度書き起こす
-      const { text } = await (early ? early.result.catch(() => transcribe(wav)) : transcribe(wav));
+      const result = await (early ? early.result.catch(() => transcribe(wav)) : transcribe(wav));
+      const text = result.text && overlap ? ownWords(result.text, overlap) : result.text;
       if (!text) return; // 物音などは黙って捨てる
+      if (overlap) speakerRef.current?.interrupt();
       if (voiceCommand(text)) return;
-      // 先生の返答の生成中に割り込んだ発話は、生成が終わってから送る
-      if (sending) pendingRef.current = text;
+      // 先生の返答の生成中に話した発話は、生成が終わってから送る
+      if (sending) pendingRef.current = [pendingRef.current, text].filter(Boolean).join(" ");
       else void send(text);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setConvPhase("listening");
+      if (overlap) speakerRef.current?.duck(false);
+      setConvPhase((p) => (overlap && !overlap.decided && p === "hearing" ? p : "listening"));
     }
   }
 
@@ -269,22 +316,29 @@ export default function Chat({
     start: () => void;
     early: (wav: Blob) => void;
     end: (wav: Blob) => Promise<void>;
+    probe: (wav: Blob) => Promise<void>;
   }>({
     start: () => {},
     early: () => {},
     end: async () => {},
+    probe: async () => {},
   });
   useEffect(() => {
     utteranceHandlers.current = {
       start: () => {
-        if (speakerRef.current && speaking) speakerRef.current.interrupt();
+        const s = speakerRef.current;
+        if (s && speaking) {
+          overlapRef.current = { said: s.recentlySpoken(), last: !sending && s.inLastSentence(), decided: false };
+          s.duck(true);
+        }
         setConvPhase("hearing");
       },
       early: startEarly,
       end: onUtterance,
+      probe: onProbe,
     };
   });
-  // 返答の生成中・書き起こし中・読み上げ直後は聞かない。読み上げ中は割り込みを許すときだけ聞く（判定は厳しめ）
+  // 返答の生成中・書き起こし中・読み上げ直後は聞かない。読み上げ中は、同時に話すモードのときだけ聞く（判定は厳しめ）
   useEffect(() => {
     listenerRef.current?.setMode(
       convPhase === "transcribing" || (sending && !speaking)
@@ -714,13 +768,13 @@ export default function Chat({
           {convOn && (
             <label
               className="order-last flex w-full shrink-0 items-center gap-1 text-xs text-gray-600 sm:order-none sm:w-auto"
-              title="先生が話している途中でも、話しかけると止めて聞きます。スピーカーだと先生の声を拾ってしまうので、イヤホンで使ってください"
+              title="先生が話している途中でも聞いています。話しかけると止まって答え、「うん」などの相づちでは止まりません。うまくいかないときは、イヤホンを使ってください"
             >
               <input type="checkbox" checked={bargeIn} onChange={toggleBargeIn} />
               <span>
-                割り込み可
+                同時に話す
                 <br className="hidden sm:inline" />
-                （イヤホン）
+                （試作）
               </span>
             </label>
           )}

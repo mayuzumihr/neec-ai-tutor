@@ -37,6 +37,7 @@ public final class SpeechText {
     public static String forSpeech(String markdown) {
         if (markdown == null) return "";
         String s = CODE_BLOCK.matcher(markdown).replaceAll("");
+        s = MathSpeech.replace(s);
         s = TABLE_ROW.matcher(s).replaceAll("");
         s = LINK.matcher(s).replaceAll("$1");
         s = URL.matcher(s).replaceAll("リンク");

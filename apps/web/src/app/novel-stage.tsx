@@ -1,12 +1,13 @@
 "use client";
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
-import { figureId, figuresOf } from "@/lib/figures";
+import { figureId, figuresOf, KIND_NAMES } from "@/lib/figures";
 import { CUTS, type Cut, cutOf, faceOf, pageAt, paginate } from "@/lib/scene";
 import { backgroundImage, loadStageSettings, saveStageSettings, type StageSettings } from "@/lib/stage-settings";
 import type { Turn } from "./chat";
 import ConversationLog from "./conversation-log";
 import FigureBoard from "./figure-board";
+import MathText from "./math-text";
 import StageSettingsPanel from "./stage-settings-panel";
 
 const GREETING = "学びたいことや、分からないことを話しかけてください。";
@@ -98,7 +99,7 @@ export default function NovelStage({
   const swipe = useRef<{ x: number; y: number } | null>(null);
 
   const special = busyNote ?? (waiting ? (asked ?? "…") : !reply ? GREETING : null);
-  const figureName = { code: "コード", diagram: "図", table: "表", text: "" }[page?.kind ?? "text"];
+  const figureName = !page || page.kind === "text" ? "" : KIND_NAMES[page.kind];
   // 大きく出しているとき（図と表は、枠では読めないのでいつも）は、枠には案内だけを出す
   const guide =
     !figureName || (page?.kind === "code" && !boardOpen)
@@ -282,7 +283,7 @@ export default function NovelStage({
               <pre className="overflow-x-auto font-mono text-[0.85em] leading-snug">{text}</pre>
             ) : (
               <p className="whitespace-pre-wrap break-words leading-relaxed" aria-hidden={typing}>
-                {text.slice(0, count)}
+                <MathText text={text} count={count} />
               </p>
             )}
             {!special && !hasNext && !typing && reply?.status === "INTERRUPTED" && (

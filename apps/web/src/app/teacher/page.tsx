@@ -1,4 +1,5 @@
 "use client";
+import MathText from "../math-text";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 
@@ -237,17 +238,17 @@ export default function TeacherPage() {
                             基準 {it.level}: {criterion.levels.find((l) => l.level === it.level)?.description}
                           </p>
                         )}
-                        <p className="mt-1 text-gray-700">理由: {it.reason}</p>
+                        <p className="mt-1 text-gray-700">理由: <MathText text={it.reason} /></p>
                         {it.evidence.map((ev) => (
                           <div key={ev.id} className="mt-2 rounded bg-gray-50 p-2 text-xs">
                             {ev.question && (
                               <p className="mb-1 line-clamp-4 whitespace-pre-wrap text-gray-500">
-                                先生: {ev.question}
+                                先生: <MathText text={ev.question} />
                               </p>
                             )}
                             <p className="whitespace-pre-wrap">
                               学生（回答 #{ev.id}・{ev.stage ? STAGE[ev.stage] : "—"}・{fmt(ev.createdAt)}）:{" "}
-                              {ev.content ?? <span className="text-gray-400">（相談の発言のため表示しません）</span>}
+                              {ev.content !== null ? <MathText text={ev.content} /> : <span className="text-gray-400">（相談の発言のため表示しません）</span>}
                             </p>
                           </div>
                         ))}
@@ -257,7 +258,7 @@ export default function TeacherPage() {
                   {detail.feedback && (
                     <div>
                       <p className="font-medium">学生へのフィードバック</p>
-                      <p className="whitespace-pre-wrap text-gray-700">{detail.feedback}</p>
+                      <p className="whitespace-pre-wrap text-gray-700"><MathText text={detail.feedback} /></p>
                       {detail.feedbackUsesConsultation && (
                         <p className="mt-1 text-xs text-gray-400">
                           このフィードバックは学生の相談の内容も踏まえています（相談の発言そのものは表示しません）。

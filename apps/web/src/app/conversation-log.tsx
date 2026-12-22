@@ -2,6 +2,7 @@
 import { useEffect, useRef } from "react";
 import type { StageSettings } from "@/lib/stage-settings";
 import type { Turn } from "./chat";
+import MathText from "./math-text";
 import { stageLabel } from "./study-panel";
 
 /** 会話ログ。中央の画面に重ねて出す。一番下でさらに下へスクロールすると閉じる */
@@ -79,7 +80,7 @@ export default function ConversationLog({
               )}
             </p>
             <p className="whitespace-pre-wrap break-words leading-relaxed">
-              {t.content || (t.status === "STREAMING" ? "…" : "")}
+              {t.content ? <MathText text={t.content} /> : (t.status === "STREAMING" ? "…" : "")}
             </p>
             {settings.logSources && t.sources && t.sources.length > 0 && (
               <p className="mt-2 border-t border-white/15 pt-1 text-xs text-white/60">

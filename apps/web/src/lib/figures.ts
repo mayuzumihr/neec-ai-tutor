@@ -1,6 +1,11 @@
 // 先生の返答（Markdown）から、画面に大きく出すもの（コード・図・表）を取り出す
 
-export type FigureKind = "code" | "diagram" | "table";
+import { DISPLAY_MATH } from "./math";
+
+/** math: LaTeX の式 / plot: 関数のグラフ / drawing: SVG の絵 */
+export type FigureKind = "code" | "diagram" | "table" | "math" | "plot" | "drawing";
+
+const FENCES: Record<string, FigureKind> = { mermaid: "diagram", math: "math", latex: "math", tex: "math", katex: "math", plot: "plot", svg: "drawing" };
 
 /** 返答の一部分。text は地の文、それ以外は大きく出すもの。start から end が元の文字の範囲 */
 export type Block = {
@@ -28,7 +33,7 @@ export function splitBlocks(content: string): Block[] {
       const newline = part.indexOf("\n");
       const lang = (newline < 0 ? part : part.slice(0, newline)).trim().toLowerCase();
       const body = newline < 0 ? "" : part.slice(newline + 1).trimEnd();
-      blocks.push({ kind: lang === "mermaid" ? "diagram" : "code", lang, body, start, end, open: i === parts.length - 1 });
+      blocks.push({ kind: Object.hasOwn(FENCES, lang) ? FENCES[lang] : "code", lang, body, start, end, open: i === parts.length - 1 });
       return;
     }
     let from = 0;
@@ -37,10 +42,23 @@ export function splitBlocks(content: string): Block[] {
         blocks.push({ kind: "text", lang: "", body: part.slice(from, to), start: start + from, end: start + to, open: false });
       }
     };
-    for (const m of part.matchAll(TABLE)) {
-      text(m.index);
-      from = m.index + m[0].length;
-      blocks.push({ kind: "table", lang: "", body: m[0].trim(), start: start + m.index, end: start + from, open: false });
+    const found = [
+      ...Array.from(part.matchAll(TABLE), (m) => ({ kind: "table" as const, body: m[0].trim(), at: m.index, to: m.index + m[0].length })),
+      ...Array.from(part.matchAll(DISPLAY_MATH), (m) => ({ kind: "math" as const, body: (m[1] ?? m[2]).trim(), at: m.index, to: m.index + m[0].length })),
+    ].sort((a, b) => a.at - b.at);
+    for (const f of found) {
+      if (f.at < from) continue; // 表の中の式など、重なったものは先に始まる方だけ
+      text(f.at);
+      from = f.to;
+      blocks.push({ kind: f.kind, lang: "", body: f.body, start: start + f.at, end: start + f.to, open: false });
+    }
+    // 書いている途中の式（閉じていない $$）は、記号のまま見せない
+    const opening = i === parts.length - 1 ? part.slice(from).search(/\$\$|\\\[/) : -1;
+    if (opening >= 0) {
+      const at = from + opening;
+      text(at);
+      blocks.push({ kind: "math", lang: "", body: part.slice(at + 2).trim(), start: start + at, end, open: true });
+      return;
     }
     text(part.length);
   });
@@ -68,17 +86,26 @@ const LANG_NAMES: Record<string, string> = {
   text: "テキスト",
 };
 
+export const KIND_NAMES: Record<FigureKind, string> = {
+  code: "コード",
+  diagram: "図",
+  table: "表",
+  math: "数式",
+  plot: "グラフ",
+  drawing: "絵",
+};
+
 /** 会話に出てきたコード・図・表の一覧（古い順）。turn は会話の中で何番目の発話か */
 export function figuresOf(turns: { role: string; content: string }[]): Figure[] {
-  const counts = { code: 0, diagram: 0, table: 0 };
+  const counts: Record<FigureKind, number> = { code: 0, diagram: 0, table: 0, math: 0, plot: 0, drawing: 0 };
   return turns.flatMap((t, turn) =>
     t.role !== "ASSISTANT"
       ? []
       : splitBlocks(t.content).flatMap((b) => {
           if (b.kind === "text" || !b.body) return [];
           const n = ++counts[b.kind];
-          const label =
-            b.kind === "diagram" ? `図 ${n}` : b.kind === "table" ? `表 ${n}` : `${LANG_NAMES[b.lang] ?? (b.lang || "コード")} ${n}`;
+          const name = b.kind === "code" ? (LANG_NAMES[b.lang] ?? (b.lang || KIND_NAMES.code)) : KIND_NAMES[b.kind];
+          const label = `${name} ${n}`;
           return [{ id: figureId(turn, b.start), kind: b.kind, lang: b.lang, body: b.body, label, open: b.open }];
         }),
   );

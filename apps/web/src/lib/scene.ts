@@ -24,7 +24,8 @@ export type Cut = (typeof CUTS)[number];
 export type Page = { text: string; start: number; end: number; kind: Block["kind"] };
 
 const PAGE_CHARS = 60; // 1 ページの目安（文の途中では分けない）。長くすると絵が変わりにくくなる
-const SENTENCE = /[^。！？!?\n]*(?:[。！？!?]+[」』）)]*|\n|$)/g;
+// 文の中の式（$n!$ など）は途中で切らない
+const SENTENCE = /(?:\$[^$\n]+\$|[^。！？!?\n])*(?:[。！？!?]+[」』）)]*|\n|$)/g;
 
 /** 文の区切りでページに分ける。コード・図・表は 1 つで 1 ページ。返答が伸びても、最後のページ以外は変わらない */
 export function paginate(content: string): Page[] {

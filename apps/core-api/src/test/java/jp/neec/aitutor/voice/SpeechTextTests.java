@@ -52,6 +52,17 @@ class SpeechTextTests {
     }
 
     @Test
+    void mathIsReadInWords() {
+        assertThat(SpeechText.forSpeech("計算量は $O(n^2)$ です。")).isEqualTo("計算量は O(nの2乗 ) です。");
+        assertThat(SpeechText.forSpeech("$\\frac{a+b}{2}$ と $\\sqrt{x}$ と $n!$")).isEqualTo("2 分の a プラス b と ルート x と nの階乗");
+        assertThat(SpeechText.forSpeech("$\\sum_{i=1}^{n} i$ を求めます。")).isEqualTo("シグマ i イコール 1 から n まで、 i を求めます。");
+        assertThat(SpeechText.forSpeech("式を見ましょう。\n$$\nE = mc^2\n$$\nここが大事です。")).isEqualTo("式を見ましょう。 ここが大事です。");
+        for (String same : new String[] {"りんごは $5 と $10 です。", "$HOME/$USER を見ます。"}) {
+            assertThat(SpeechText.forSpeech(same)).isEqualTo(same);
+        }
+    }
+
+    @Test
     void citationOnlyBecomesEmpty() {
         assertThat(SpeechText.forSpeech(" [1][2] ")).isEmpty();
     }
