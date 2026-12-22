@@ -1,10 +1,15 @@
 // 先生の返答の読み上げ。ストリーミング中の返答を文の区切り（。！？ 改行）ごとに /api/voice/speech/stream へ送り、
 // 届いた分から順に再生する（16bit PCM、24kHz モノラル）。
 import { apiFetch } from "./api";
+import type { FillerSet } from "./fillers";
 
 const RATE = 24000;
 const LEAD_SEC = 0.08; // 最初の音の前に置く余裕（途切れを防ぐ）
 const FILLER_PAUSE_SEC = 0.25; // 相づちと返答の間
+const FILLER_WORKERS = 3; // 相づちの声を同時にいくつ作るか
+const THINK_SEC = 2; // この時間、返答の文字が届かなければ、つなぎの言葉を足す
+const WAIT_SEC = 6; // さらに待たせているとき
+const RECENT_FILLERS = 6; // 続けて使わないように覚えておく数
 const SILENCE = 0.01; // これより小さい音は無音とみなす
 const CHARS_PER_SEC = 7; // 読む速さの目安（文の声が届き終わるまでの位置の見積もり）
 const FENCE = /```/g;
@@ -29,7 +34,9 @@ export class Speaker {
   private spoken = 0;
   private muted = false;
   private fillers = new Map<string, AudioBuffer>();
-  private lastFiller = "";
+  private recentFillers: string[] = [];
+  private fillerTimers: ReturnType<typeof setTimeout>[] = [];
+  private sourceFound = false;
 
   /** ブラウザの自動再生の制限を外す。クリックなど利用者の操作の中で呼ぶ */
   unlock() {
@@ -79,38 +86,65 @@ export class Speaker {
     if (this.enabled) this.enqueue(text, -1);
   }
 
-  /** 相づちの声を先に作っておく（使うときにすぐ鳴らせるように）。失敗したものは使わないだけ */
+  /** 相づちの声を先に作っておく（使うときにすぐ鳴らせるように）。先頭から少しずつ作る。失敗したものは使わないだけ */
   async prepareFillers(texts: readonly string[]) {
     const persona = this.persona;
-    await Promise.all(
-      texts.map(async (text) => {
-        const key = `${persona}|${text}`;
-        if (this.fillers.has(key)) return;
+    const rest = texts.filter((text) => !this.fillers.has(`${persona}|${text}`));
+    const worker = async () => {
+      // 先生を替えたら、残りは作らない
+      for (let text = rest.shift(); text && persona === this.persona; text = rest.shift()) {
         try {
           const res = await apiFetch("/api/voice/speech/stream", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ text, persona }),
           });
-          if (!res.ok || res.status === 204 || !this.ctx) return;
+          if (!res.ok || res.status === 204 || !this.ctx) continue;
           const samples = trimEnd(trimStart(toSamples(new Uint8Array(await res.arrayBuffer()))));
-          if (samples.length > 0) this.fillers.set(key, this.toBuffer(samples));
+          if (samples.length > 0) this.fillers.set(`${persona}|${text}`, this.toBuffer(samples));
         } catch {
           // 相づちなしで続ける
         }
-      }),
-    );
+      }
+    };
+    await Promise.all(Array.from({ length: FILLER_WORKERS }, worker));
   }
 
-  /** 返答を待つ間の短い相づち。用意できているものから、前回と違うものを選ぶ。begin の後に呼ぶ */
-  filler(texts: readonly string[]) {
+  /**
+   * 返答を待つ間の相づち。すぐに短く返し、返答の文字がまだ届かなければ、つなぎの言葉を足す。
+   * 文字が届いた後は足さない（返答の声を待たせないため）。begin の後に呼ぶ
+   */
+  waitWith(set: FillerSet) {
     if (!this.enabled || !this.ctx) return;
+    this.sourceFound = false;
+    this.playFiller(set.ack);
+    const later = (sec: number, texts: () => readonly string[]) =>
+      this.fillerTimers.push(
+        setTimeout(() => {
+          if (!this.text && !this.muted) this.playFiller(texts());
+        }, sec * 1000),
+      );
+    later(THINK_SEC, () => (this.sourceFound && set.source.length > 0 ? set.source : set.think));
+    later(WAIT_SEC, () => set.wait);
+  }
+
+  /** 参考にする資料が見つかった（つなぎの言葉を資料のものにする） */
+  noteSource() {
+    this.sourceFound = true;
+  }
+
+  /** 用意できているものから、最近使っていないものを選んで鳴らす */
+  private playFiller(texts: readonly string[]) {
     const ready = texts.filter((t) => this.fillers.has(`${this.persona}|${t}`));
-    const fresh = ready.filter((t) => t !== this.lastFiller);
-    const pool = fresh.length > 0 ? fresh : ready;
-    if (pool.length === 0) return;
-    this.lastFiller = pool[Math.floor(Math.random() * pool.length)];
-    this.schedule(this.fillers.get(`${this.persona}|${this.lastFiller}`)!);
+    if (ready.length === 0) return;
+    const fresh = ready.filter((t) => !this.recentFillers.includes(t));
+    // 全部使ったばかりなら、いちばん前に使ったもの
+    const text =
+      fresh.length > 0
+        ? fresh[Math.floor(Math.random() * fresh.length)]
+        : this.recentFillers.find((t) => ready.includes(t))!;
+    this.recentFillers = [...this.recentFillers.filter((t) => t !== text), text].slice(-RECENT_FILLERS);
+    this.schedule(this.fillers.get(`${this.persona}|${text}`)!);
     this.nextAt += FILLER_PAUSE_SEC;
   }
 
@@ -123,6 +157,8 @@ export class Speaker {
 
   stop() {
     this.generation++;
+    this.fillerTimers.forEach(clearTimeout);
+    this.fillerTimers = [];
     this.queue = [];
     this.marks = [];
     this.abort.abort(); // 読まない分の生成も止める

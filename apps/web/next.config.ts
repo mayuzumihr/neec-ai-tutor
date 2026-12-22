@@ -5,6 +5,8 @@ import type { NextConfig } from "next";
 const coreApi = process.env.CORE_API_URL ?? "http://localhost:8080";
 
 const nextConfig: NextConfig = {
+  // 開発時の左下の印は、スマホの幅だと会話モードのボタンに重なって押せない（エラーの表示は残る）
+  devIndicators: false,
   output: "standalone",
   // Tailwind CSS の変換。これと globals.css の @import "tailwindcss" の両方がないと、クラスが一切効かない
   turbopack: {

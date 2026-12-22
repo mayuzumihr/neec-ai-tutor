@@ -1,5 +1,6 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { allFillers, fillersFor } from "@/lib/fillers";
 import { apiFetch } from "@/lib/api";
 import { readSse } from "@/lib/sse";
 import { Speaker } from "@/lib/speaker";
@@ -7,6 +8,7 @@ import { VoiceRecorder } from "@/lib/recorder";
 import { VoiceActivityListener } from "@/lib/listener";
 import { type Mood, moodOfReply } from "@/lib/mood";
 import Character from "./character";
+import Drawer from "./drawer";
 import NovelStage from "./novel-stage";
 import Materials from "./materials";
 import StudyPanel, { type Evaluation, type Rubric, type Stage, nextStage } from "./study-panel";
@@ -27,10 +29,6 @@ type Source = {
 };
 /** 選べる先生（声・見た目・口調だけが違い、教える内容と評価は同じ） */
 type Persona = { id: string; name: string; description: string };
-/** 会話モードで返答を待つ間の相づち（画面には出さず、保存もしない）。同意や正解に聞こえる言葉は入れない */
-const NEUTRAL_FILLERS = ["はい。"] as const;
-const FILLERS = [...NEUTRAL_FILLERS, "なるほど。", "えっと。"] as const;
-
 const PREVIEW_TEXT = "こんにちは！一緒に勉強していきましょう。わからないところは、いつでも聞いてくださいね。";
 
 export type Turn = {
@@ -42,7 +40,22 @@ export type Turn = {
   stage?: Stage | null;
 };
 
-export default function Chat() {
+/** スマホで引き出す列。menu = 資料と会話（左）、tutor = 先生（右） */
+export type DrawerName = "menu" | "tutor";
+
+export default function Chat({
+  drawer,
+  onDrawerChange,
+  account,
+}: {
+  drawer: DrawerName | null;
+  onDrawerChange: (d: DrawerName | null) => void;
+  /** 名前・ログアウトなど（スマホでは左のメニューの一番下に出す） */
+  account: ReactNode;
+}) {
+  const closeDrawer = () => onDrawerChange(null);
+  // 指で操作する端末。画面のキーボードには Shift+Enter がないので、Enter は改行にする
+  const [touch] = useState(() => window.matchMedia("(pointer: coarse)").matches);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [currentId, setCurrentId] = useState<number | null>(null);
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -295,7 +308,7 @@ export default function Chat() {
   useEffect(() => {
     if (convOn && speakerRef.current) {
       speakerRef.current.persona = persona;
-      void speakerRef.current.prepareFillers(FILLERS);
+      void speakerRef.current.prepareFillers(allFillers(persona));
     }
   }, [convOn, persona]);
 
@@ -386,6 +399,27 @@ export default function Chat() {
       .then((r) => (r.ok ? r.json() : []))
       .then(setConversations);
   }, []);
+
+  /** 履歴から消す。ただの会話は完全に消え、単元の学習は成績が残る（サーバーが見分ける） */
+  async function deleteConversation(c: Conversation) {
+    const name = c.title ?? "（無題）";
+    const message = c.stage
+      ? `「${name}」を履歴から消しますか？\n\n単元の学習なので、自分の画面からは消えますが、評価・根拠の回答・フィードバックは成績として教員の画面に残ります。元には戻せません。`
+      : `「${name}」を消しますか？\n\n会話の内容はすべて削除され、元には戻せません。`;
+    if (!confirm(message)) return;
+    setError(null);
+    const res = await apiFetch(`/api/conversations/${c.id}`, { method: "DELETE" }).catch(() => null);
+    // 404 は、ほかの画面ですでに消したもの
+    if (!res?.ok && res?.status !== 404) {
+      setError("会話を消せませんでした。もう一度お試しください。");
+      return;
+    }
+    setConversations((cs) => cs.filter((x) => x.id !== c.id));
+    if (c.id === currentId) {
+      speakerRef.current?.stop();
+      newConversation();
+    }
+  }
 
   function newConversation() {
     setCurrentId(null);
@@ -501,8 +535,8 @@ export default function Chat() {
     ]);
     const voice = speaker();
     voice.begin();
-    // 会話モードでは、返答を待つ間に短い相づちを返す。確認の段階では正誤に聞こえない「はい。」だけにする
-    if (withUser && convOn) voice.filler(current?.stage === "CHECK" ? NEUTRAL_FILLERS : FILLERS);
+    // 会話モードでは、返答を待つ間に相づちやつなぎの言葉を返す（先生ごとに違う）
+    if (withUser && convOn) voice.waitWith(fillersFor(persona, current?.stage === "CHECK"));
     try {
       const res = await apiFetch(url, {
         method: "POST",
@@ -526,6 +560,7 @@ export default function Chat() {
             ),
           );
         } else if (ev.event === "sources") {
+          if (data.sources.length > 0) voice.noteSource();
           updateLast((t) => ({ ...t, sources: data.sources }));
         } else if (ev.event === "delta") {
           updateLast((t) => ({ ...t, content: t.content + data.text }));
@@ -548,34 +583,62 @@ export default function Chat() {
   }
 
   return (
-    <div className="flex h-[calc(100vh-56px)] min-h-0">
-      <aside className="flex w-64 shrink-0 flex-col gap-4 overflow-y-auto border-r border-gray-200 p-3">
-        <Materials onStartUnit={startUnit} />
+    <div className="flex h-[calc(100dvh-56px)] min-h-0">
+      <Drawer
+        side="left"
+        label="メニュー"
+        open={drawer === "menu"}
+        onClose={closeDrawer}
+        className="gap-4 p-3 lg:w-64"
+      >
+        <Materials
+          onStartUnit={(id) => {
+            closeDrawer();
+            void startUnit(id);
+          }}
+        />
         <div>
           <h2 className="mb-2 text-xs font-semibold text-gray-500">会話</h2>
           <button
-            onClick={newConversation}
+            onClick={() => {
+              closeDrawer();
+              newConversation();
+            }}
             className="mb-3 w-full rounded-md border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50"
           >
             ＋ 新しい会話
           </button>
           <ul className="space-y-1">
             {conversations.map((c) => (
-              <li key={c.id}>
+              <li
+                key={c.id}
+                className={`group flex items-center rounded-md hover:bg-gray-100 ${c.id === currentId ? "bg-gray-100 font-medium" : ""}`}
+              >
                 <button
-                  onClick={() => openConversation(c.id)}
-                  className={`w-full truncate rounded-md px-3 py-2 text-left text-sm hover:bg-gray-100 ${
-                    c.id === currentId ? "bg-gray-100 font-medium" : ""
-                  }`}
+                  onClick={() => {
+                    closeDrawer();
+                    void openConversation(c.id);
+                  }}
+                  className="min-w-0 flex-1 truncate px-3 py-3 text-left text-sm lg:py-2"
                 >
                   {c.stage ? "📘 " : ""}
                   {c.title ?? "（無題）"}
+                </button>
+                <button
+                  onClick={() => void deleteConversation(c)}
+                  disabled={sending}
+                  title="履歴から消す"
+                  aria-label={`「${c.title ?? "（無題）"}」を履歴から消す`}
+                  className="shrink-0 rounded px-3 py-2 text-sm text-gray-400 lg:px-2 lg:py-1 hover:bg-red-50 hover:text-red-600 disabled:opacity-30"
+                >
+                  🗑
                 </button>
               </li>
             ))}
           </ul>
         </div>
-      </aside>
+        <div className="mt-auto flex flex-wrap items-center gap-3 border-t border-gray-200 pt-3 text-sm lg:hidden">{account}</div>
+      </Drawer>
 
       <section className="flex min-w-0 flex-1 flex-col overflow-y-auto">
         {current?.stage && current.id === currentId && (
@@ -615,9 +678,9 @@ export default function Chat() {
           onLogOpenChange={changeLogOpen}
         />
 
-        {error && <p className="px-6 pt-2 text-sm text-red-600">{error}</p>}
+        {error && <p className="px-3 pt-2 lg:px-6 text-sm text-red-600">{error}</p>}
         {convOn && (
-          <p className="flex items-center gap-2 px-6 pt-2 text-sm text-green-800">
+          <p className="flex flex-wrap items-center gap-x-2 px-3 pt-2 text-sm text-green-800 lg:px-6">
             <span
               className="inline-block h-2 rounded bg-green-500 transition-all"
               style={{ width: `${8 + micLevel * 60}px` }}
@@ -631,7 +694,7 @@ export default function Chat() {
         )}
 
         <form
-          className="sticky bottom-0 z-30 flex gap-2 border-t border-gray-200 bg-white p-4"
+          className="sticky bottom-0 z-30 flex flex-wrap gap-2 border-t border-gray-200 bg-white p-2 sm:flex-nowrap lg:p-4"
           onSubmit={(e) => {
             e.preventDefault();
             send();
@@ -641,22 +704,25 @@ export default function Chat() {
             type="button"
             onClick={toggleConversation}
             title="ボタンを押さずに、声だけで会話する"
+            aria-label={convOn ? "会話モードを終了" : "会話モード"}
             aria-pressed={convOn}
             className={`shrink-0 rounded-md border px-3 py-2 text-sm ${
               convOn ? "border-green-600 bg-green-50 text-green-800" : "border-gray-300 hover:bg-gray-50"
             }`}
           >
-            {convOn ? "🗣 会話中（終了）" : "🗣 会話モード"}
+            🗣<span className={convOn ? "" : "hidden sm:inline"}>{convOn ? " 終了" : " 会話モード"}</span>
           </button>
           {convOn && (
             <label
-              className="flex shrink-0 items-center gap-1 text-xs text-gray-600"
+              className="order-last flex w-full shrink-0 items-center gap-1 text-xs text-gray-600 sm:order-none sm:w-auto"
               title="先生が話している途中でも、話しかけると止めて聞きます。スピーカーだと先生の声を拾ってしまうので、イヤホンで使ってください"
             >
               <input type="checkbox" checked={bargeIn} onChange={toggleBargeIn} />
-              割り込み可
-              <br />
-              （イヤホン）
+              <span>
+                割り込み可
+                <br className="hidden sm:inline" />
+                （イヤホン）
+              </span>
             </label>
           )}
           <button
@@ -686,6 +752,7 @@ export default function Chat() {
               if (
                 e.key === "Enter" &&
                 !e.shiftKey &&
+                !touch &&
                 !e.nativeEvent.isComposing
               ) {
                 e.preventDefault();
@@ -694,30 +761,37 @@ export default function Chat() {
             }}
             rows={2}
             maxLength={4000}
-            placeholder="メッセージを入力（Enter で送信、Shift+Enter で改行。🎤 で音声入力）"
-            className="flex-1 resize-none rounded-md border border-gray-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            placeholder={
+              touch ? "メッセージを入力" : "メッセージを入力（Enter で送信、Shift+Enter で改行。🎤 で音声入力）"
+            }
+            className="min-w-0 flex-1 resize-none rounded-md border border-gray-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
           <button
             type="submit"
             disabled={sending || !input.trim()}
-            className="rounded-md bg-blue-600 px-4 py-2 text-white disabled:opacity-40"
+            className="shrink-0 rounded-md bg-blue-600 px-3 py-2 text-white disabled:opacity-40 sm:px-4"
           >
             送信
           </button>
         </form>
       </section>
 
-      <aside className="hidden w-72 shrink-0 flex-col items-center gap-3 overflow-y-auto border-l border-gray-200 p-4 lg:flex">
-        <Character
-          mood={mood}
-          persona={persona}
-          label={currentPersona?.name}
-        />
+      <Drawer
+        side="right"
+        label="先生"
+        open={drawer === "tutor"}
+        onClose={closeDrawer}
+        className="items-center gap-3 p-4 lg:w-72"
+      >
+        {/* スマホでは一覧を見やすくするため、絵を小さめにする */}
+        <div className="w-40 shrink-0 lg:w-full">
+          <Character mood={mood} persona={persona} label={currentPersona?.name} />
+        </div>
         {currentPersona && <p className="text-sm font-semibold">{currentPersona.name}</p>}
         <button
           onClick={() => setPickerOpen((o) => !o)}
           disabled={sending}
-          className="w-full rounded-md border border-gray-300 px-3 py-1.5 text-sm hover:bg-gray-50 disabled:opacity-40"
+          className="w-full rounded-md border border-gray-300 px-3 py-2.5 text-sm hover:bg-gray-50 lg:py-1.5 disabled:opacity-40"
           aria-expanded={pickerOpen}
         >
           先生を選ぶ
@@ -741,14 +815,14 @@ export default function Chat() {
                 <div className="mt-2 flex gap-2">
                   <button
                     onClick={() => speaker().preview(PREVIEW_TEXT, p.id)}
-                    className="flex-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-50"
+                    className="flex-1 rounded border border-gray-300 px-2 py-2 hover:bg-gray-50 lg:py-1"
                   >
                     ▶ 声を聞く
                   </button>
                   <button
                     onClick={() => void choosePersona(p.id)}
                     disabled={p.id === persona}
-                    className="flex-1 rounded bg-blue-600 px-2 py-1 text-white disabled:opacity-40"
+                    className="flex-1 rounded bg-blue-600 px-2 py-2 text-white lg:py-1 disabled:opacity-40"
                   >
                     {p.id === persona ? "選択中" : "この先生にする"}
                   </button>
@@ -765,7 +839,7 @@ export default function Chat() {
         </p>
         <button
           onClick={toggleTts}
-          className="w-full rounded-md border border-gray-300 px-3 py-1.5 text-sm hover:bg-gray-50"
+          className="w-full rounded-md border border-gray-300 px-3 py-2.5 text-sm hover:bg-gray-50 lg:py-1.5"
           aria-pressed={ttsOn}
         >
           {ttsOn ? "🔊 読み上げ オン" : "🔇 読み上げ オフ"}
@@ -773,12 +847,12 @@ export default function Chat() {
         {speaking && (
           <button
             onClick={() => speaker().stop()}
-            className="w-full rounded-md border border-gray-300 px-3 py-1.5 text-sm hover:bg-gray-50"
+            className="w-full rounded-md border border-gray-300 px-3 py-2.5 text-sm hover:bg-gray-50 lg:py-1.5"
           >
             ⏹ 読み上げを止める
           </button>
         )}
-      </aside>
+      </Drawer>
     </div>
   );
 }

@@ -69,8 +69,8 @@ export default function StudyPanel({
   const currentIndex = STAGES.findIndex((s) => s.stage === stage);
 
   return (
-    <div className="border-b border-gray-200 bg-gray-50 px-6 py-3 text-sm">
-      <div className="flex flex-wrap items-center gap-3">
+    <div className="border-b border-gray-200 bg-gray-50 px-3 py-2 text-sm lg:px-6 lg:py-3">
+      <div className="flex flex-wrap items-center gap-2 lg:gap-3">
         <span className="font-semibold">{unitTitle}</span>
         <ol className="flex items-center gap-1 text-xs">
           {STAGES.map((s, i) => (
@@ -91,7 +91,7 @@ export default function StudyPanel({
         <div className="ml-auto flex gap-2">
           <button
             onClick={() => setShowRubric((v) => !v)}
-            className="rounded border border-gray-300 bg-white px-2 py-1 text-xs hover:bg-gray-50"
+            className="rounded border border-gray-300 bg-white px-2 py-2 text-xs hover:bg-gray-50 lg:py-1"
           >
             評価基準{rubric ? `（版 ${rubric.version}）` : ""}
           </button>
@@ -99,7 +99,7 @@ export default function StudyPanel({
             <button
               onClick={() => onNext(next)}
               disabled={busy}
-              className="rounded bg-blue-600 px-3 py-1 text-xs text-white disabled:opacity-40"
+              className="rounded bg-blue-600 px-3 py-2 text-xs text-white lg:py-1 disabled:opacity-40"
             >
               {stageLabel(next)}へ進む →
             </button>
@@ -110,7 +110,7 @@ export default function StudyPanel({
                 if (stage === "CHECK" || confirm("もう一度評価しますか？（前の評価も残ります）")) onEvaluate();
               }}
               disabled={busy}
-              className="rounded bg-amber-600 px-3 py-1 text-xs text-white disabled:opacity-40"
+              className="rounded bg-amber-600 px-3 py-2 text-xs text-white lg:py-1 disabled:opacity-40"
             >
               {stage === "DONE" ? "再評価" : "評価する"}
             </button>
@@ -119,7 +119,7 @@ export default function StudyPanel({
       </div>
 
       {showRubric && rubric && (
-        <div className="mt-3 max-h-64 overflow-y-auto rounded border border-gray-200 bg-white p-3 text-xs">
+        <div className="mt-3 max-h-48 overflow-y-auto rounded border border-gray-200 lg:max-h-64 bg-white p-3 text-xs">
           <p className="mb-2 text-gray-500">
             この基準で、主に「確認」の段階の回答を評価します（到達度 0〜{rubric.maxLevel}）。
           </p>
@@ -140,11 +140,11 @@ export default function StudyPanel({
 
       {evaluation && (
         <div className="mt-3 rounded border border-amber-200 bg-white p-3 text-xs">
-          <button onClick={() => setShowEval((v) => !v)} className="font-semibold">
+          <button onClick={() => setShowEval((v) => !v)} className="py-1.5 font-semibold lg:py-0">
             {showEval ? "▾" : "▸"} 評価結果（評価基準 版 {evaluation.rubricVersion}・{evaluation.model}）
           </button>
           {showEval && (
-            <div className="mt-2 max-h-72 space-y-2 overflow-y-auto">
+            <div className="mt-2 max-h-48 space-y-2 lg:max-h-72 overflow-y-auto">
               {evaluation.items.map((i) => (
                 <div key={i.criterionId}>
                   <p>
@@ -166,7 +166,7 @@ export default function StudyPanel({
                     <p className="text-gray-500">
                       根拠:{" "}
                       {i.evidenceTurnIds.map((id) => (
-                        <button key={id} onClick={() => onJumpToTurn(id)} className="mr-2 text-blue-600 underline">
+                        <button key={id} onClick={() => onJumpToTurn(id)} className="mr-2 py-2 text-blue-600 underline lg:py-0">
                           回答 #{id}
                         </button>
                       ))}

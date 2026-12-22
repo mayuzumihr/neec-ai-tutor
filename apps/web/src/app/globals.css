@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+html {
+  /* スマホで、画面を下へ引いたときに再読み込みされないようにする */
+  overscroll-behavior-y: none;
+}
+
 body {
   margin: 0;
   font-family: system-ui, sans-serif;

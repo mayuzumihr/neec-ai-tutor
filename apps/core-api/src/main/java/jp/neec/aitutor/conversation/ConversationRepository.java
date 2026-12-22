@@ -5,7 +5,7 @@ import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface ConversationRepository extends JpaRepository<Conversation, Long> {
-    List<Conversation> findByUserIdOrderByUpdatedAtDesc(Long userId);
+    List<Conversation> findByUserIdAndHiddenAtIsNullOrderByUpdatedAtDesc(Long userId);
 
-    Optional<Conversation> findByIdAndUserId(Long id, Long userId);
+    Optional<Conversation> findByIdAndUserIdAndHiddenAtIsNull(Long id, Long userId);
 }

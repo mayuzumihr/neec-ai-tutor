@@ -13,6 +13,10 @@ public final class SpeechText {
 
     static final String CODE_PLACEHOLDER = "（コードは画面で確認してください）";
 
+    static final String FIGURE_PLACEHOLDER = "（図は画面で確認してください）";
+    static final String TABLE_PLACEHOLDER = "（表は画面で確認してください）";
+
+    private static final Pattern FIGURE_BLOCK = Pattern.compile("```mermaid[\\s\\S]*?(```|$)");
     private static final Pattern CODE_BLOCK = Pattern.compile("```[\\s\\S]*?(```|$)");
     private static final Pattern INLINE_CODE = Pattern.compile("`([^`]*)`");
     private static final Pattern CITATION = Pattern.compile("\\s*\\[\\d+\\]");
@@ -22,6 +26,9 @@ public final class SpeechText {
     private static final Pattern BULLET = Pattern.compile("(?m)^\\s*([-*+]|\\d+[.)])\\s+");
     private static final Pattern EMPHASIS = Pattern.compile("(\\*\\*|__|\\*|~~)");
     private static final Pattern TABLE_RULE = Pattern.compile("(?m)^\\s*\\|?\\s*:?-{3,}.*$");
+    // 表は読み上げない。web は 1 行ずつ送ってくるので、区切り線（|---|---|）の行だけを案内に置き換え、ほかの行は消す
+    private static final Pattern TABLE_HEAD_RULE = Pattern.compile("(?m)^\\s*\\|\\s*:?-{3,}:?\\s*\\|.*$");
+    private static final Pattern TABLE_ROW = Pattern.compile("(?m)^\\s*\\|.*\\|\\s*$");
 
     /**
      * 読み上げモデルが読み間違えた語の読み替え（実際の音声で確かめたものだけを足す）。画面の表示は変わらない。
@@ -36,7 +43,10 @@ public final class SpeechText {
 
     public static String forSpeech(String markdown) {
         if (markdown == null) return "";
-        String s = CODE_BLOCK.matcher(markdown).replaceAll(CODE_PLACEHOLDER);
+        String s = FIGURE_BLOCK.matcher(markdown).replaceAll(FIGURE_PLACEHOLDER);
+        s = CODE_BLOCK.matcher(s).replaceAll(CODE_PLACEHOLDER);
+        s = TABLE_HEAD_RULE.matcher(s).replaceAll(TABLE_PLACEHOLDER);
+        s = TABLE_ROW.matcher(s).replaceAll("");
         s = LINK.matcher(s).replaceAll("$1");
         s = URL.matcher(s).replaceAll("リンク");
         // インラインコードの中身は記号を消さずに読むので、いったん退避する

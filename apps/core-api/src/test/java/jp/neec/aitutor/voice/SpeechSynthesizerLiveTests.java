@@ -20,13 +20,13 @@ class SpeechSynthesizerLiveTests {
             long t = System.nanoTime();
             long first;
             int chunks = 0;
-            try (var speech = s.open(text, p.voice())) {
+            try (var speech = s.open(text, p)) {
                 first = (System.nanoTime() - t) / 1_000_000;
                 while (speech.next() != null) chunks++;
             }
             long total = (System.nanoTime() - t) / 1_000_000;
             t = System.nanoTime();
-            WavAudio wav = WavAudio.parse(s.synthesize(text, p.voice()));
+            WavAudio wav = WavAudio.parse(s.synthesize(text, p));
             long cached = (System.nanoTime() - t) / 1_000_000;
             System.out.printf("%s 最初 %dms 全部 %dms（%d 個） 2 回目 %dms %.1f 秒 ピーク %.2f%n",
                     p.id(), first, total, chunks, cached, wav.seconds(), wav.peak());

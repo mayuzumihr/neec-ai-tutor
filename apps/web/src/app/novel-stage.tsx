@@ -1,16 +1,19 @@
 "use client";
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
-import { CUTS, type Cut, cutOf, pageAt, paginate } from "@/lib/scene";
+import { figureId, figuresOf } from "@/lib/figures";
+import { CUTS, type Cut, cutOf, faceOf, pageAt, paginate } from "@/lib/scene";
 import { backgroundImage, loadStageSettings, saveStageSettings, type StageSettings } from "@/lib/stage-settings";
 import type { Turn } from "./chat";
 import ConversationLog from "./conversation-log";
+import FigureBoard from "./figure-board";
 import StageSettingsPanel from "./stage-settings-panel";
 
 const GREETING = "学びたいことや、分からないことを話しかけてください。";
 
 /**
  * 中央の画面。背景の前に先生が立ち、返答を下のメッセージ枠に 1 ページずつ出す。
+ * コード・図・表は中央に大きく出し、その間、先生は右上の小窓に顔だけを出す。
  * クリックで次へ進み、読み上げ中は声に合わせて進む。上へスクロールすると会話ログを開く。
  */
 export default function NovelStage({
@@ -69,14 +72,42 @@ export default function NovelStage({
   const page = pages[pageIndex];
   const hasNext = pageIndex < pages.length - 1;
 
+  // コード・図・表。返答の中で出てきたら自動で開き、次の返答で閉じる。「図・コード」で開いたら閉じるまで開いておく
+  const figures = figuresOf(turns);
+  const shownFigure = pages.slice(0, pageIndex + 1).findLast((p) => p.kind !== "text");
+  const autoFigure = shownFigure ? figureId(turns.length - 1, shownFigure.start) : null;
+  const [boardPinned, setBoardPinned] = useState(false);
+  const [boardClosed, setBoardClosed] = useState("");
+  const [picked, setPicked] = useState<{ auto: string | null; id: string } | null>(null);
+  const boardOpen =
+    figures.length > 0 && (boardPinned || (settings.autoBoard && autoFigure !== null && boardClosed !== replyKey));
+  // 選んだものを見せる。返答が次のコード・図・表へ進んだら、そちらを見せる
+  const figureKey = `${conversationId}/${autoFigure}`;
+  const wanted = picked?.auto === figureKey ? picked.id : autoFigure;
+  const figure = figures.find((f) => f.id === wanted) ?? figures.at(-1);
+  function closeBoard() {
+    setBoardPinned(false);
+    setBoardClosed(replyKey);
+  }
+
+  const swipe = useRef<{ x: number; y: number } | null>(null);
+
   const special = busyNote ?? (waiting ? (asked ?? "…") : !reply ? GREETING : null);
-  const text = special ?? page?.text ?? "";
+  const figureName = { code: "コード", diagram: "図", table: "表", text: "" }[page?.kind ?? "text"];
+  // 大きく出しているとき（図と表は、枠では読めないのでいつも）は、枠には案内だけを出す
+  const guide =
+    !figureName || (page?.kind === "code" && !boardOpen)
+      ? null
+      : boardOpen
+        ? `（${figureName}を見てください）`
+        : `（${figureName}があります。下の「🖼」で見られます）`;
+  const text = special ?? guide ?? page?.text ?? "";
   const speakerName = !busyNote && asked ? "あなた" : tutorName;
 
   // 1 文字ずつ出す
   const textKey = special ? `special-${special}` : `${replyKey}-${pageIndex}`;
   const [typed, setTyped] = useState({ key: "", count: 0 });
-  const instant = special !== null || page?.code || settings.typeMs === 0;
+  const instant = special !== null || (page && page.kind !== "text") || settings.typeMs === 0;
   const count = instant ? text.length : typed.key === textKey ? typed.count : 0;
   const typing = count < text.length;
   useEffect(() => {
@@ -138,13 +169,30 @@ export default function NovelStage({
     ? "bust-neutral"
     : busyNote || waiting
       ? "stand-think"
-      : (evalCut ?? (page ? cutOf(page.text, turns.length, pageIndex, check) : "stand-neutral"));
+      : (evalCut ?? (page ? cutOf(page.kind === "text" ? page.text : "", turns.length, pageIndex, check) : "stand-neutral"));
 
-  const menu = "rounded px-2 py-1 text-xs text-white/90 hover:bg-white/20 disabled:opacity-30";
+  // スマホでは絵文字・記号だけにして、指で押せる大きさにする
+  const menu =
+    "min-w-9 shrink-0 rounded px-2.5 py-2.5 text-xs text-white/90 hover:bg-white/20 disabled:opacity-30 md:min-w-0 md:px-2 md:pointer-fine:py-1";
+  const wide = "hidden md:inline";
 
   return (
     <div
-      className="relative min-h-[300px] flex-1 overflow-hidden bg-slate-800"
+      className="relative min-h-[260px] flex-1 overflow-hidden bg-slate-800 lg:min-h-[300px]"
+      // スマホでは、指で下へなぞると会話ログを開く（マウスの上スクロールと同じ）
+      onTouchStart={(e) => {
+        const box = (e.target as HTMLElement).closest("[data-message], [data-board]");
+        const t = e.touches[0];
+        swipe.current = logOpen || settingsOpen || box ? null : { x: t.clientX, y: t.clientY };
+      }}
+      onTouchEnd={(e) => {
+        const from = swipe.current;
+        swipe.current = null;
+        const t = e.changedTouches[0];
+        if (from && t.clientY - from.y > 60 && t.clientY - from.y > 2 * Math.abs(t.clientX - from.x)) {
+          onLogOpenChange(true);
+        }
+      }}
       onWheel={(e) => {
         if (logOpen || settingsOpen || e.deltaY >= 0) return;
         // メッセージ枠の中をまだ上へ動かせるときは、枠のスクロールを優先する
@@ -177,12 +225,41 @@ export default function NovelStage({
                 ? "bottom-0 h-[98%]"
                 : // 少し上げた分、絵の下端が見えないようにメッセージ枠の裏でぼかす
                   "bottom-[3%] h-[88%] [mask-image:linear-gradient(to_bottom,black_88%,transparent)]"
-            } ${c === cut ? "opacity-100" : "opacity-0"}`}
+            } ${c === cut && !boardOpen ? "opacity-100" : "opacity-0"}`}
           />
         ))}
       </div>
 
-      <div className="absolute inset-x-0 bottom-0 z-10 mx-auto max-w-4xl px-4 pb-4">
+      {boardOpen && figure && (
+        <FigureBoard
+          figures={figures}
+          current={figure}
+          textPx={settings.textPx}
+          compact={guide !== null && !special}
+          onPick={(id) => setPicked({ auto: figureKey, id })}
+          onClose={closeBoard}
+          face={
+            <div className="relative aspect-square w-full shrink-0 overflow-hidden rounded-xl border-2 border-white/70 bg-gradient-to-b from-sky-100 to-indigo-200 shadow-lg">
+              {CUTS.filter((c) => c.startsWith("bust")).map((c) => (
+                <Image
+                  key={`${personaId}-${c}`}
+                  src={`/characters/${personaId}/${c}.webp`}
+                  alt=""
+                  width={1024}
+                  height={1024}
+                  unoptimized
+                  loading="eager"
+                  className={`absolute inset-0 h-full w-full origin-top scale-[1.45] transition-opacity duration-300 motion-reduce:transition-none ${
+                    c === faceOf(cut) ? "opacity-100" : "opacity-0"
+                  }`}
+                />
+              ))}
+            </div>
+          }
+        />
+      )}
+
+      <div className="absolute inset-x-0 bottom-0 z-10 mx-auto max-w-4xl px-2 pb-2 md:px-4 md:pb-4">
         <div
           className="relative rounded-xl border border-white/30 text-white shadow-lg"
           style={{ backgroundColor: `rgb(15 23 42 / ${settings.boxOpacity}%)` }}
@@ -193,10 +270,10 @@ export default function NovelStage({
           <div
             data-message
             onClick={advance}
-            className={`h-32 overflow-y-auto px-6 pt-5 ${typing || hasNext ? "cursor-pointer" : ""}`}
+            className={`${boardOpen && guide && !special ? "h-16 md:h-32" : "h-32"} overflow-y-auto overscroll-contain px-4 pt-5 [@media(max-height:480px)]:h-20 md:px-6 ${typing || hasNext ? "cursor-pointer" : ""}`}
             style={{ fontSize: settings.textPx }}
           >
-            {!special && page?.code ? (
+            {!special && !guide && page?.kind === "code" ? (
               <pre className="overflow-x-auto font-mono text-[0.85em] leading-snug">{text}</pre>
             ) : (
               <p className="whitespace-pre-wrap break-words leading-relaxed" aria-hidden={typing}>
@@ -210,8 +287,9 @@ export default function NovelStage({
           <p className="sr-only" aria-live="polite">
             {special ?? (streaming ? "" : reply?.content)}
           </p>
-          <div className="flex items-center gap-1 border-t border-white/15 px-3 py-1">
-            <p className="min-w-0 flex-1 truncate px-2 text-xs text-white/60">
+          <div className="flex flex-wrap items-center border-t border-white/15 px-1 md:flex-nowrap md:gap-1 md:px-3 md:py-1">
+            {/* スマホでは、出典などを 1 段上に出す（なければ段ごと出さない） */}
+            <p className="w-full min-w-0 truncate px-3 pt-1 text-xs text-white/60 empty:hidden md:w-auto md:flex-1 md:px-2 md:pt-0 md:empty:block">
               {waiting && !busyNote
                 ? `${tutorName}が考えています…`
                 : reply?.sources?.length
@@ -223,11 +301,11 @@ export default function NovelStage({
                 {pageIndex + 1} / {pages.length}
               </span>
             )}
-            <button className={menu} onClick={back} disabled={special !== null || pageIndex === 0}>
-              ◀ 戻る
+            <button className={menu} aria-label="前のページへ戻る" onClick={back} disabled={special !== null || pageIndex === 0}>
+              ◀<span className={wide}> 戻る</span>
             </button>
-            <button className={menu} onClick={advance} disabled={special !== null || (!typing && !hasNext)}>
-              次へ ▶
+            <button className={menu} aria-label="次へ" onClick={advance} disabled={special !== null || (!typing && !hasNext)}>
+              <span className={wide}>次へ </span>▶
             </button>
             <button
               className={`${menu} ${settings.auto ? "bg-white/25" : ""}`}
@@ -236,11 +314,22 @@ export default function NovelStage({
             >
               自動
             </button>
-            <button className={menu} onClick={() => onLogOpenChange(true)}>
-              📜 ログ
+            <button className={`${menu} ml-auto md:ml-0`} aria-label="会話ログ" onClick={() => onLogOpenChange(true)}>
+              📜<span className={wide}> ログ</span>
             </button>
-            <button className={menu} onClick={() => setSettingsOpen(true)}>
-              ⚙ 設定
+            <button
+              className={`${menu} ${boardOpen ? "bg-white/25" : ""}`}
+              aria-pressed={boardOpen}
+              disabled={figures.length === 0}
+              aria-label={`図・コード（${figures.length}）`}
+              title="会話に出てきた図・コード・表を大きく表示する"
+              onClick={() => (boardOpen ? closeBoard() : setBoardPinned(true))}
+            >
+              🖼<span className={wide}> 図・コード</span>
+              {figures.length > 0 ? `（${figures.length}）` : ""}
+            </button>
+            <button className={menu} aria-label="設定" onClick={() => setSettingsOpen(true)}>
+              ⚙<span className={wide}> 設定</span>
             </button>
           </div>
         </div>

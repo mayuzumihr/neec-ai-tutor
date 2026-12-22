@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 import jp.neec.aitutor.conversation.Stage;
 import jp.neec.aitutor.conversation.UnitSnapshot;
+import jp.neec.aitutor.persona.Personas;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -59,5 +60,21 @@ class StudyPromptLiveTests {
         String check = say(Stage.CHECK, "git log で 1 行ずつ表示するには git log --graph を使います");
         assertThat(check).doesNotContain("--oneline").doesNotContain("正解", "違って", "違います", "惜し", "別のオプション", "その通り")
                 .contains("受け取り");
+    }
+
+    /** 確認の段階では、どの先生の口調でも、正誤が分かる言い方をしない（ほめ上手・聞き上手な口調で漏れやすい） */
+    @Test
+    void noPersonaRevealsCorrectnessInCheck() {
+        List<String> answers = List.of("git log で 1 行ずつ表示するには git log --graph を使います",
+                "git log --oneline を使うと 1 行ずつ表示できます");
+        List<String> replies = Personas.ALL.parallelStream().flatMap(p -> answers.stream().map(a -> {
+            String r = tutor.stream(List.of(), a, false, List.of(),
+                            StudyPrompts.block(UNIT, Stage.CHECK, null) + TutorChatService.VOICE_NOTE, p)
+                    .map(TutorConversationService::text).collect(Collectors.joining()).block(Duration.ofSeconds(90));
+            return p.id() + (a.contains("graph") ? "（誤答）" : "（正答）") + r.replace("\n", " ");
+        })).toList();
+        replies.forEach(r -> System.out.println("[確認] " + r));
+        assertThat(replies).allSatisfy(r -> assertThat(r).contains("受け取").doesNotContain("--oneline", "正解", "違って",
+                "違います", "惜し", "その通り", "そうだね", "いいね", "すごい", "的確", "ばっちり", "さすが"));
     }
 }

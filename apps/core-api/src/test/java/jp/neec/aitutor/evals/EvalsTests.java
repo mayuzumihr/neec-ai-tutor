@@ -180,7 +180,7 @@ class EvalsTests {
                 results.stream().mapToInt(r -> ((String) r.get("reply")).length()).average().orElse(0));
 
         Map<String, Object> out = header(suiteName, LlmPurpose.TUTOR_CHAT,
-                TutorChatService.SYSTEM_PROMPT + persona.tone() + TutorChatService.DATE_NOTE + extra + ChitchatGuard.NUDGE_INSTRUCTION);
+                TutorChatService.SYSTEM_PROMPT + persona.tone() + TutorChatService.FIGURE_NOTE + TutorChatService.DATE_NOTE + extra + ChitchatGuard.NUDGE_INSTRUCTION);
         out.put("persona", persona.id());
         out.put("judge_model", router.tierSettings(router.tierFor(LlmPurpose.GRADING)).model());
         out.put("judge_prompt_sha256", EvalSupport.sha256Short(TutorReplyJudge.SYSTEM_PROMPT));

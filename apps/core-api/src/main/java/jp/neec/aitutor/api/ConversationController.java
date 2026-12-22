@@ -58,6 +58,13 @@ public class ConversationController {
         return ConversationResponse.of(conversations.get(id, userId(principal)));
     }
 
+    /** 履歴から消す（単元の学習は学習者の画面から隠すだけで、成績は残る） */
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable Long id, @AuthenticationPrincipal OidcUser principal) {
+        conversations.delete(id, userId(principal));
+    }
+
     /**
      * 単元の学習の段階を始める（次の段階へ進む）。先生が最初に話す。
      * イベント: stage {stage} →（資料があれば）sources → delta ×n → done（失敗時は error）

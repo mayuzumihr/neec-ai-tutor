@@ -1,4 +1,5 @@
 // 先生の返答を、画面下のメッセージ枠に出す「ページ」に分け、ページの内容から絵を選ぶ（見た目だけ。評価には関係しない）
+import { type Block, splitBlocks } from "./figures";
 import { ENCOURAGE, PRAISE } from "./mood";
 
 /** 絵の種類。public/characters/<先生の id>/<名前>.webp と同じ。stand は立ち絵（ポーズ違い）、bust はバストアップ（表情違い） */
@@ -19,29 +20,26 @@ export const CUTS = [
 ] as const;
 export type Cut = (typeof CUTS)[number];
 
-/** text は start から end までの文字。code ならコードブロック */
-export type Page = { text: string; start: number; end: number; code: boolean };
+/** text は start から end までの文字。kind が text 以外なら、コード・図・表 */
+export type Page = { text: string; start: number; end: number; kind: Block["kind"] };
 
 const PAGE_CHARS = 60; // 1 ページの目安（文の途中では分けない）。長くすると絵が変わりにくくなる
 const SENTENCE = /[^。！？!?\n]*(?:[。！？!?]+[」』）)]*|\n|$)/g;
 
-/** 文の区切りでページに分ける。返答が伸びても、最後のページ以外は変わらない */
+/** 文の区切りでページに分ける。コード・図・表は 1 つで 1 ページ。返答が伸びても、最後のページ以外は変わらない */
 export function paginate(content: string): Page[] {
   const pages: Page[] = [];
-  let offset = 0;
-  content.split("```").forEach((part, i) => {
-    const start = offset;
-    offset += part.length + 3;
-    if (i % 2 === 1) {
-      const text = part.replace(/^[^\n]*\n/, "").trimEnd(); // 先頭行は言語名
-      if (text) pages.push({ text, start, end: start + part.length, code: true });
-      return;
+  for (const b of splitBlocks(content)) {
+    if (b.kind !== "text") {
+      if (b.body) pages.push({ text: b.body, start: b.start, end: b.end, kind: b.kind });
+      continue;
     }
+    const part = b.body;
     let from = 0;
     let to = 0;
     const close = () => {
       const text = plain(part.slice(from, to));
-      if (text) pages.push({ text, start: start + from, end: start + to, code: false });
+      if (text) pages.push({ text, start: b.start + from, end: b.start + to, kind: "text" });
       from = to;
     };
     for (const m of part.matchAll(SENTENCE)) {
@@ -50,7 +48,7 @@ export function paginate(content: string): Page[] {
       to = m.index + m[0].length;
     }
     close();
-  });
+  }
   return pages;
 }
 
@@ -92,4 +90,11 @@ export function cutOf(text: string, turn: number, page: number, check: boolean):
   if (SERIOUS.test(text)) return "bust-serious";
   if (REQUEST.test(text)) return "bust-question";
   return (["stand-explain", "stand-point", "bust-explain"] as const)[n % 3];
+}
+
+/** 小窓に出す顔。立ち絵の絵を、近い表情のバストアップに置き換える */
+export function faceOf(cut: Cut): Cut {
+  if (cut === "stand-point") return "bust-explain";
+  if (cut === "stand-think") return "bust-serious";
+  return cut.replace("stand-", "bust-") as Cut;
 }

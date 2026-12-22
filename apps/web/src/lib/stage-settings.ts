@@ -13,6 +13,8 @@ export type StageSettings = {
   typeMs: number;
   /** 読み終わる頃に次のページへ進む（読み上げ中は、声に合わせていつも進む） */
   auto: boolean;
+  /** 返答にコード・図・表が出たら、自動で大きく表示する */
+  autoBoard: boolean;
   /** メッセージ枠の濃さ（%） */
   boxOpacity: number;
   /** 文字の大きさ（px） */
@@ -26,6 +28,7 @@ const DEFAULTS: StageSettings = {
   background: "auto",
   typeMs: 30,
   auto: false,
+  autoBoard: true,
   boxOpacity: 75,
   textPx: 18,
   logTextPx: 15,

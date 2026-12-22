@@ -42,6 +42,10 @@ public class Conversation {
     @Enumerated(EnumType.STRING)
     private Stage stage;
 
+    /** 学習者が履歴から消した日時（単元の学習だけ。教員の画面には残る） */
+    @Column(name = "hidden_at")
+    private Instant hiddenAt;
+
     protected Conversation() {
     }
 
@@ -63,6 +67,10 @@ public class Conversation {
     void moveTo(Stage stage) {
         this.stage = stage;
         this.updatedAt = Instant.now();
+    }
+
+    void hide() {
+        this.hiddenAt = Instant.now();
     }
 
     /** 発話があるたびに呼ぶ。タイトルが無ければ最初の発話から付ける */

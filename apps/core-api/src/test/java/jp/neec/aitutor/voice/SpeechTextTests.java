@@ -33,6 +33,16 @@ class SpeechTextTests {
     }
 
     @Test
+    void figuresAndTablesAreNotRead() {
+        assertThat(SpeechText.forSpeech("図にします。\n```mermaid\nflowchart LR\nA-->B\n```\n矢印に注目してください。"))
+                .isEqualTo("図にします。 " + SpeechText.FIGURE_PLACEHOLDER + " 矢印に注目してください。");
+        assertThat(SpeechText.forSpeech("| 命令 | 役割 |\n|---|:---:|\n| add | 選ぶ |\n違いは何でしょう。"))
+                .isEqualTo(SpeechText.TABLE_PLACEHOLDER + " 違いは何でしょう。");
+        assertThat(SpeechText.forSpeech("| add | 選ぶ |\n")).isEmpty();
+        assertThat(SpeechText.forSpeech("a || b は「または」です。")).contains("または");
+    }
+
+    @Test
     void misreadWordsAreReplacedOnlyWhereTheReadingDiffers() {
         assertThat(SpeechText.forSpeech("一行ずつ値を返します。空の配列の値です。"))
                 .isEqualTo("いちぎょうずつあたいを返します。からの配列のあたいです。");

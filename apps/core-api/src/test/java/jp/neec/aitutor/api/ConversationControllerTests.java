@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oidcLogin;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -112,6 +113,23 @@ class ConversationControllerTests {
         // web の中継が圧縮のために返答をためないように
         assertThat(started.getResponse().getHeader("Cache-Control")).contains("no-transform");
         return started.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void deletingPlainConversationRemovesTurns() throws Exception {
+        when(tutor.stream(anyList(), any(), anyBoolean(), anyList(), anyString(), any())).thenReturn(Flux.just(lastChunk("はい")));
+        long id = createConversation(alice);
+        send(alice, id, "消す会話");
+
+        // ほかの人の会話は消せない（存在も明かさない）
+        mvc.perform(delete("/api/conversations/{id}", id).with(bob).with(csrf())).andExpect(status().isNotFound());
+        assertThat(turns.findByConversationIdOrderByIdAsc(id)).hasSize(2);
+
+        mvc.perform(delete("/api/conversations/{id}", id).with(alice).with(csrf())).andExpect(status().isNoContent());
+        assertThat(turns.findByConversationIdOrderByIdAsc(id)).isEmpty();
+        mvc.perform(get("/api/conversations").with(alice)).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/api/conversations/{id}/turns", id).with(alice)).andExpect(status().isNotFound());
+        mvc.perform(delete("/api/conversations/{id}", id).with(alice).with(csrf())).andExpect(status().isNotFound());
     }
 
     @Test

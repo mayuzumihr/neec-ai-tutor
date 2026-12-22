@@ -1,5 +1,6 @@
 package jp.neec.aitutor.voice;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -38,13 +39,13 @@ class VoiceApiTests {
 
     @Test
     void returnsWavForCleanedText() throws Exception {
-        when(synthesizer.synthesize(anyString(), anyString())).thenReturn(new byte[] {1, 2, 3});
+        when(synthesizer.synthesize(anyString(), any())).thenReturn(new byte[] {1, 2, 3});
         mvc.perform(post("/api/voice/speech").with(oidcLogin()).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(body("**大事**です [1]。")))
                 .andExpect(status().isOk())
                 .andExpect(content().contentType("audio/wav"))
                 .andExpect(content().bytes(new byte[] {1, 2, 3}));
-        verify(synthesizer).synthesize(eq("大事です。"), eq(Personas.DEFAULT.voice()));
+        verify(synthesizer).synthesize(eq("大事です。"), eq(Personas.DEFAULT));
     }
 
     @Test
@@ -52,7 +53,7 @@ class VoiceApiTests {
         mvc.perform(post("/api/voice/speech").with(oidcLogin()).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(body("[1]")))
                 .andExpect(status().isNoContent());
-        verify(synthesizer, never()).synthesize(anyString(), anyString());
+        verify(synthesizer, never()).synthesize(anyString(), any());
     }
 
     private static SpeechSynthesizer.Speech speech(byte[]... chunks) {
@@ -71,7 +72,7 @@ class VoiceApiTests {
 
     @Test
     void streamsChunksInOrder() throws Exception {
-        when(synthesizer.open("大事です。", Personas.HINA.voice())).thenReturn(speech(new byte[] {1, 2}, new byte[] {3, 4}));
+        when(synthesizer.open("大事です。", Personas.HINA)).thenReturn(speech(new byte[] {1, 2}, new byte[] {3, 4}));
         var started = mvc.perform(post("/api/voice/speech/stream").with(oidcLogin()).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"text\":\"大事です。\",\"persona\":\"hina\"}"))
                 .andExpect(request().asyncStarted()).andReturn();
@@ -80,7 +81,7 @@ class VoiceApiTests {
 
     @Test
     void streamFailureBeforeFirstSoundIs502AndNeedsLogin() throws Exception {
-        when(synthesizer.open(anyString(), anyString())).thenThrow(new java.io.IOException("boom"));
+        when(synthesizer.open(anyString(), any())).thenThrow(new java.io.IOException("boom"));
         mvc.perform(post("/api/voice/speech/stream").with(oidcLogin()).with(csrf())
                 .contentType(MediaType.APPLICATION_JSON).content(body("こんにちは"))).andExpect(status().isBadGateway());
         mvc.perform(post("/api/voice/speech/stream").with(csrf())
@@ -106,7 +107,7 @@ class VoiceApiTests {
 
     @Test
     void ttsFailureIs502() throws Exception {
-        when(synthesizer.synthesize(anyString(), anyString())).thenThrow(new RuntimeException("boom"));
+        when(synthesizer.synthesize(anyString(), any())).thenThrow(new RuntimeException("boom"));
         mvc.perform(post("/api/voice/speech").with(oidcLogin()).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(body("こんにちは")))
                 .andExpect(status().isBadGateway());
@@ -114,11 +115,11 @@ class VoiceApiTests {
 
     @Test
     void personaChoosesVoiceAndUnknownIs400() throws Exception {
-        when(synthesizer.synthesize(anyString(), anyString())).thenReturn(new byte[] {1});
+        when(synthesizer.synthesize(anyString(), any())).thenReturn(new byte[] {1});
         mvc.perform(post("/api/voice/speech").with(oidcLogin()).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"text\":\"こんにちは\",\"persona\":\"hina\"}"))
                 .andExpect(status().isOk());
-        verify(synthesizer).synthesize(eq("こんにちは"), eq(Personas.HINA.voice()));
+        verify(synthesizer).synthesize(eq("こんにちは"), eq(Personas.HINA));
         mvc.perform(post("/api/voice/speech").with(oidcLogin()).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"text\":\"こんにちは\",\"persona\":\"nobody\"}"))
                 .andExpect(status().isBadRequest());

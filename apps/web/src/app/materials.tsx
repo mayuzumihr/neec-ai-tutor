@@ -107,7 +107,7 @@ export default function Materials({ onStartUnit }: { onStartUnit: (unitId: numbe
         <button
           onClick={() => inputRef.current?.click()}
           disabled={uploading !== null}
-          className="rounded border border-gray-300 px-2 py-0.5 text-xs hover:bg-gray-50 disabled:opacity-40"
+          className="rounded border border-gray-300 px-3 py-2 text-xs hover:bg-gray-50 disabled:opacity-40 lg:px-2 lg:py-0.5"
         >
           ＋ 追加
         </button>
@@ -130,7 +130,7 @@ export default function Materials({ onStartUnit }: { onStartUnit: (unitId: numbe
             <div className="group flex items-center gap-1">
             <button
               onClick={() => m.status === "READY" && toggle(m)}
-              className="flex-1 truncate text-left hover:underline"
+              className="min-w-0 flex-1 truncate py-2 text-left hover:underline lg:py-0"
               title={m.error ?? m.filename}
             >
               {m.status === "READY" ? (openId === m.id ? "▾ " : "▸ ") : ""}
@@ -142,7 +142,7 @@ export default function Materials({ onStartUnit }: { onStartUnit: (unitId: numbe
             </span>
             <button
               onClick={() => remove(m)}
-              className="shrink-0 text-gray-400 opacity-0 hover:text-red-600 group-hover:opacity-100"
+              className="shrink-0 px-2 py-2 text-gray-400 hover:text-red-600 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:focus-visible:opacity-100 lg:px-0 lg:py-0"
               aria-label={`${m.filename} を削除`}
             >
               ×
@@ -159,7 +159,7 @@ export default function Materials({ onStartUnit }: { onStartUnit: (unitId: numbe
                       {units.map((u) => (
                         <li key={u.id}>
                           <details>
-                            <summary className="cursor-pointer">
+                            <summary className="cursor-pointer py-1.5 lg:py-0">
                               {u.position}. {u.title}
                               {u.pageFrom ? (
                                 <span className="text-gray-400">
@@ -177,7 +177,7 @@ export default function Materials({ onStartUnit }: { onStartUnit: (unitId: numbe
                             </ul>
                             <button
                               onClick={() => onStartUnit(u.id)}
-                              className="mt-1 rounded bg-blue-600 px-2 py-0.5 text-white hover:bg-blue-700"
+                              className="mt-1 rounded bg-blue-600 px-3 py-2 lg:px-2 lg:py-0.5 text-white hover:bg-blue-700"
                             >
                               この単元を学ぶ
                             </button>
@@ -190,7 +190,7 @@ export default function Materials({ onStartUnit }: { onStartUnit: (unitId: numbe
                         if (units.length === 0 || confirm("今の単元構成を作り直しますか？")) plan(m);
                       }}
                       disabled={planning}
-                      className="mt-1 rounded border border-gray-300 px-2 py-0.5 hover:bg-gray-50 disabled:opacity-40"
+                      className="mt-1 rounded border border-gray-300 px-3 py-2 lg:px-2 lg:py-0.5 hover:bg-gray-50 disabled:opacity-40"
                     >
                       {planning ? "作成中…（数十秒かかります）" : units.length === 0 ? "単元構成を作る" : "作り直す"}
                     </button>

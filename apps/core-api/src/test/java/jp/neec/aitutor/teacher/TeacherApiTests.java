@@ -1,7 +1,9 @@
 package jp.neec.aitutor.teacher;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oidcLogin;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -144,6 +146,16 @@ class TeacherApiTests {
         assertThat(rows.get(0)).startsWith("'" + studentName).contains(",1,,1,1,6,1,");
         assertThat(rows.get(1)).contains(",2,○,1,5,6,0,").contains("add と commit の違いを説明できる: 3/3");
         assertThat(csv).doesNotContain("家庭の事情");
+
+        // 学生が履歴から消しても、成績と根拠は教員の画面に残る。学生の画面と、今後の相談の利用からは消える
+        mvc.perform(delete("/api/conversations/{id}", cid).with(student).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(get("/api/conversations").with(student)).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/api/conversations/{id}/evaluations", cid).with(student)).andExpect(status().isNotFound());
+        assertThat(conversations.consultations(studentId, 10)).isEmpty();
+        mvc.perform(get("/api/teacher/students/{id}/studies", studentId).with(teacher))
+                .andExpect(jsonPath("$[0].evaluations.length()").value(2));
+        mvc.perform(get("/api/teacher/evaluations/{id}", second).with(teacher)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].evidence[0].content").value("add は選ぶ、commit は記録"));
 
         // 学生は教員の API を使えない
         mvc.perform(get("/api/teacher/evaluations/{id}", second).with(student)).andExpect(status().isForbidden());

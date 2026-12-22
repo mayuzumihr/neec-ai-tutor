@@ -13,7 +13,7 @@ export default function StageSettingsPanel({
 }) {
   const set = (patch: Partial<StageSettings>) => onChange({ ...settings, ...patch });
   const row = "flex items-center justify-between gap-4";
-  const field = "w-40 rounded border border-white/30 bg-slate-800 px-2 py-1";
+  const field = "w-40 rounded border border-white/30 bg-slate-800 px-2 py-1 text-base lg:text-sm";
 
   return (
     <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/50 p-4" onClick={onClose}>
@@ -25,7 +25,7 @@ export default function StageSettingsPanel({
       >
         <div className={row}>
           <h2 className="font-semibold">設定</h2>
-          <button onClick={onClose} className="rounded border border-white/40 px-3 py-1 text-xs hover:bg-white/15">
+          <button onClick={onClose} className="rounded border border-white/40 px-3 py-2 text-xs lg:py-1 hover:bg-white/15">
             閉じる
           </button>
         </div>
@@ -73,6 +73,14 @@ export default function StageSettingsPanel({
         <label className={row}>
           自動で次へ進む
           <input type="checkbox" checked={settings.auto} onChange={(e) => set({ auto: e.target.checked })} />
+        </label>
+        <label className={row}>
+          図やコードを自動で大きく表示
+          <input
+            type="checkbox"
+            checked={settings.autoBoard}
+            onChange={(e) => set({ autoBoard: e.target.checked })}
+          />
         </label>
 
         <h3 className="border-t border-white/20 pt-3 text-xs font-semibold text-sky-200">会話ログ</h3>

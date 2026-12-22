@@ -43,16 +43,16 @@ export default function ConversationLog({
 
   return (
     <div className="absolute inset-0 z-20 flex flex-col bg-slate-950/95 text-white" role="dialog" aria-label="会話ログ">
-      <div className="flex shrink-0 items-center justify-between border-b border-white/20 px-6 py-2">
+      <div className="flex shrink-0 items-center justify-between border-b border-white/20 px-3 py-2 lg:px-6">
         <h2 className="text-sm font-semibold">会話ログ</h2>
-        <button onClick={onClose} className="rounded border border-white/40 px-3 py-1 text-xs hover:bg-white/15">
+        <button onClick={onClose} className="rounded border border-white/40 px-3 py-2 text-xs lg:py-1 hover:bg-white/15">
           閉じる
         </button>
       </div>
       <div
         ref={ref}
         tabIndex={-1}
-        className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4 outline-none"
+        className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-3 py-4 lg:px-6 outline-none"
         style={{ fontSize: settings.logTextPx }}
         onWheel={(e) => {
           const el = e.currentTarget;

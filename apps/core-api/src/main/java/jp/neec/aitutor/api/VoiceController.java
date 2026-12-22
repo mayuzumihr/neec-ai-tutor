@@ -89,7 +89,7 @@ public class VoiceController {
         try {
             return ResponseEntity.ok().contentType(MediaType.parseMediaType("audio/wav"))
                     .cacheControl(CacheControl.noStore())
-                    .body(synthesizer.synthesize(text, persona.voice()));
+                    .body(synthesizer.synthesize(text, persona));
         } catch (IOException | RuntimeException e) {
             throw failed(persona, text, e);
         }
@@ -106,7 +106,7 @@ public class VoiceController {
         if (text.isEmpty()) return ResponseEntity.noContent().build();
         SpeechSynthesizer.Speech speech;
         try {
-            speech = synthesizer.open(text, persona.voice());
+            speech = synthesizer.open(text, persona);
         } catch (IOException | RuntimeException e) {
             throw failed(persona, text, e);
         }

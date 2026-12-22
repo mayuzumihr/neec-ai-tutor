@@ -1,5 +1,6 @@
 package jp.neec.aitutor.voice;
 
+import jp.neec.aitutor.persona.Persona;
 import com.google.auth.oauth2.GoogleCredentials;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -66,8 +67,8 @@ public class SpeechSynthesizer {
     }
 
     /** text は読み上げ用に直した文（{@link SpeechText#forSpeech}）。最初の音が届くまで待って返す（失敗なら例外） */
-    public Speech open(String text, String voice) throws IOException {
-        String key = voice + '|' + text;
+    public Speech open(String text, Persona persona) throws IOException {
+        String key = persona.voice() + '|' + persona.speechStyle() + '|' + persona.pitch() + '|' + text;
         byte[] hit;
         synchronized (cache) {
             hit = cache.get(key);
@@ -76,7 +77,7 @@ public class SpeechSynthesizer {
         IOException last = null;
         for (int i = 0; i < ATTEMPTS; i++) {
             try {
-                return new Stream(key, request(text, voice));
+                return new Stream(key, request(text, persona), new PitchRaiser(persona.pitch()));
             } catch (IOException e) {
                 last = e;
             }
@@ -85,19 +86,21 @@ public class SpeechSynthesizer {
     }
 
     /** 全部できてから WAV で返す（まとめて受け取る画面用） */
-    public byte[] synthesize(String text, String voice) throws IOException {
-        try (Speech speech = open(text, voice)) {
+    public byte[] synthesize(String text, Persona persona) throws IOException {
+        try (Speech speech = open(text, persona)) {
             ByteArrayOutputStream pcm = new ByteArrayOutputStream();
             for (byte[] b = speech.next(); b != null; b = speech.next()) pcm.write(b);
             return wav(pcm.toByteArray());
         }
     }
 
-    private HttpResponse<java.io.InputStream> request(String text, String voice) throws IOException {
+    private HttpResponse<java.io.InputStream> request(String text, Persona persona) throws IOException {
+        Map<String, Object> part = new LinkedHashMap<>(Map.of("text", text));
+        if (persona.speechStyle() != null) part.put("speechMetadata", Map.of("style", persona.speechStyle()));
         String body = json.writeValueAsString(Map.of(
-                "contents", List.of(Map.of("role", "user", "parts", List.of(Map.of("text", text)))),
+                "contents", List.of(Map.of("role", "user", "parts", List.of(part))),
                 "generationConfig", Map.of("responseModalities", List.of("AUDIO"),
-                        "speechConfig", Map.of("languageCode", "ja-JP", "voiceConfig", Map.of("voice", voice)))));
+                        "speechConfig", Map.of("languageCode", "ja-JP", "voiceConfig", Map.of("voice", persona.voice())))));
         HttpRequest request = HttpRequest.newBuilder(URI.create(endpoint)).timeout(Duration.ofSeconds(20))
                 .header("Authorization", "Bearer " + token()).header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body)).build();
@@ -175,13 +178,15 @@ public class SpeechSynthesizer {
     /** モデルの応答を読みながら渡す。最後まで読めたものだけキャッシュする */
     private final class Stream implements Speech {
         private final String key;
+        private final PitchRaiser pitch;
         private final BufferedReader reader;
         private final ByteArrayOutputStream all = new ByteArrayOutputStream();
         private byte[] first;
         private byte[] odd = new byte[0];
 
-        Stream(String key, HttpResponse<java.io.InputStream> res) throws IOException {
+        Stream(String key, HttpResponse<java.io.InputStream> res, PitchRaiser pitch) throws IOException {
             this.key = key;
+            this.pitch = pitch;
             this.reader = new BufferedReader(new InputStreamReader(res.body(), StandardCharsets.UTF_8));
             try {
                 first = read();
@@ -214,7 +219,8 @@ public class SpeechSynthesizer {
                 int even = joined.length & ~1;
                 odd = java.util.Arrays.copyOfRange(joined, even, joined.length);
                 if (even == 0) continue;
-                byte[] out = scale(java.util.Arrays.copyOf(joined, even), gain);
+                byte[] out = pitch.apply(scale(java.util.Arrays.copyOf(joined, even), gain));
+                if (out.length == 0) continue;
                 all.writeBytes(out);
                 return out;
             }

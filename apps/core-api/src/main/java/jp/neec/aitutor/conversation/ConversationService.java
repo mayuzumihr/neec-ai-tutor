@@ -9,7 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
-/** 会話と発話の保存。所有者以外のアクセスは 404（存在も明かさない） */
+/** 会話と発話の保存。所有者以外と、履歴から消した会話へのアクセスは 404（存在も明かさない） */
 @Service
 public class ConversationService {
 
@@ -48,6 +48,17 @@ public class ConversationService {
         requireOwned(conversationId, userId).moveTo(stage);
     }
 
+    /**
+     * 履歴から消す。ただの会話は発話ごと削除する。
+     * 単元の学習は成績とその根拠なので、学習者の画面から隠すだけにする（教員の画面には残る）
+     */
+    @Transactional
+    public void delete(Long conversationId, Long userId) {
+        Conversation conversation = requireOwned(conversationId, userId);
+        if (conversation.isStudy()) conversation.hide();
+        else conversations.delete(conversation);
+    }
+
     /** 相談（人生相談・学習の悩みなど）の発話。新しい順に最大 limit 件 */
     @Transactional(readOnly = true)
     public List<ConversationTurn> consultations(Long userId, int limit) {
@@ -56,7 +67,7 @@ public class ConversationService {
 
     @Transactional(readOnly = true)
     public List<Conversation> list(Long userId) {
-        return conversations.findByUserIdOrderByUpdatedAtDesc(userId);
+        return conversations.findByUserIdAndHiddenAtIsNullOrderByUpdatedAtDesc(userId);
     }
 
     @Transactional(readOnly = true)
@@ -122,7 +133,7 @@ public class ConversationService {
     }
 
     private Conversation requireOwned(Long conversationId, Long userId) {
-        return conversations.findByIdAndUserId(conversationId, userId)
+        return conversations.findByIdAndUserIdAndHiddenAtIsNull(conversationId, userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
     }
 }
