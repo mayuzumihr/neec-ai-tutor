@@ -5,6 +5,7 @@ import { readSse } from "@/lib/sse";
 import { Speaker } from "@/lib/speaker";
 import { VoiceRecorder } from "@/lib/recorder";
 import { VoiceActivityListener } from "@/lib/listener";
+import { type Mood, moodOfReply } from "@/lib/mood";
 import Character from "./character";
 import Materials from "./materials";
 import StudyPanel, { type Evaluation, type Rubric, type Stage, nextStage, stageLabel } from "./study-panel";
@@ -78,16 +79,13 @@ export default function Chat() {
     }
   }
 
-  // 読み上げと口パク
+  // 読み上げ
   const speakerRef = useRef<Speaker | null>(null);
   const [ttsOn, setTtsOn] = useState(() => localStorage.getItem("ttsOn") === "true");
-  const [level, setLevel] = useState(0);
   const [speaking, setSpeaking] = useState(false);
-  const [fakeLevel, setFakeLevel] = useState(0);
   function speaker() {
     if (!speakerRef.current) {
       const s = new Speaker();
-      s.onLevel = setLevel;
       s.onSpeakingChange = setSpeaking;
       speakerRef.current = s;
     }
@@ -106,13 +104,15 @@ export default function Chat() {
   }
   const last = turns[turns.length - 1];
   const streaming = sending && last?.role === "ASSISTANT" && last.status === "STREAMING";
-  // 読み上げていないときは、返答が流れている間だけ口を動かす
-  useEffect(() => {
-    if (!streaming || speaking) return;
-    const timer = setInterval(() => setFakeLevel(Math.random() < 0.3 ? 0 : Math.random() * 0.7), 110);
-    return () => clearInterval(timer);
-  }, [streaming, speaking]);
-  const mouth = speaking ? level : streaming && last?.content ? fakeLevel : 0;
+  // 先生の表情。評価の直後は結果に合わせ、次の発話が増えたら会話に合わせる
+  const [evalMood, setEvalMood] = useState<{ id: number; turns: number; mood: Mood } | null>(null);
+  const replyMood = last?.role === "ASSISTANT" ? moodOfReply(last.content) : null;
+  const mood: Mood =
+    busyNote || (streaming && !last?.content)
+      ? "think"
+      : evalMood && evalMood.id === currentId && evalMood.turns === turns.length
+        ? evalMood.mood
+        : (replyMood ?? (streaming || speaking ? "explain" : "neutral"));
   useEffect(() => () => speakerRef.current?.stop(), []);
 
   // 音声入力: 録音 → 書き起こし → 入力欄へ（送信は学習者が確かめてから）
@@ -406,7 +406,10 @@ export default function Chat() {
     try {
       const res = await apiFetch(`/api/conversations/${currentId}/evaluations`, { method: "POST" });
       if (!res.ok) throw new Error(`評価に失敗しました（${res.status}）`);
-      setEvaluation(await res.json());
+      const result: Evaluation = await res.json();
+      setEvaluation(result);
+      const good = result.items.every((i) => i.level !== null && i.level >= i.maxLevel - 1);
+      setEvalMood({ id: currentId, turns: turns.length, mood: good ? "praise" : "encourage" });
       if (convOn) {
         const v = speaker();
         v.begin();
@@ -688,10 +691,9 @@ export default function Chat() {
         </form>
       </section>
 
-      <aside className="hidden w-56 shrink-0 flex-col items-center gap-3 border-l border-gray-200 p-4 lg:flex">
+      <aside className="hidden w-72 shrink-0 flex-col items-center gap-3 overflow-y-auto border-l border-gray-200 p-4 lg:flex">
         <Character
-          mouth={mouth}
-          thinking={streaming && !last?.content}
+          mood={mood}
           persona={persona}
           label={currentPersona?.name}
         />
@@ -712,8 +714,8 @@ export default function Chat() {
                 className={`rounded-md border p-2 text-xs ${p.id === persona ? "border-blue-500 bg-blue-50" : "border-gray-200"}`}
               >
                 <div className="flex items-center gap-2">
-                  <div className="w-10 shrink-0">
-                    <Character mouth={0} thinking={false} persona={p.id} label={p.name} />
+                  <div className="w-14 shrink-0">
+                    <Character thumbnail persona={p.id} label={p.name} />
                   </div>
                   <div>
                     <p className="font-semibold">{p.name}</p>
