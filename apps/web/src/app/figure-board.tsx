@@ -1,7 +1,9 @@
 "use client";
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import type { HLJSApi } from "highlight.js";
 import type { MermaidConfig } from "mermaid";
 import { type Figure, type FigureKind, tableRows } from "@/lib/figures";
+import { highlightLines, loadHighlighter } from "@/lib/highlight";
 import { parsePlot, type Plot } from "@/lib/plot";
 import MathText, { Tex } from "./math-text";
 import PlotChart from "./plot-chart";
@@ -49,7 +51,7 @@ export default function FigureBoard({
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-auto text-gray-900" tabIndex={0}>
-          {current.kind === "code" && <Code body={current.body} px={textPx} />}
+          {current.kind === "code" && <Code body={current.body} lang={current.lang} px={textPx} />}
           {current.kind === "table" && <Table body={current.body} px={textPx} />}
           {current.kind !== "code" && current.kind !== "table" && current.open && (
             <p className="p-6 text-gray-500">描いています…</p>
@@ -90,7 +92,18 @@ export default function FigureBoard({
   );
 }
 
-function Code({ body, px }: { body: string; px: number }) {
+function Code({ body, lang = "", px }: { body: string; lang?: string; px: number }) {
+  const [hljs, setHljs] = useState<HLJSApi | null>(null);
+  useEffect(() => {
+    let alive = true;
+    loadHighlighter()
+      .then((h) => alive && setHljs(() => h))
+      .catch(() => {}); // 読み込めなければ、色なしで見せる
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const colored = useMemo(() => hljs && highlightLines(hljs, body, lang), [hljs, body, lang]);
   return (
     <pre className="w-max min-w-full py-3 font-mono leading-relaxed" style={{ fontSize: px }}>
       {body.split("\n").map((line, i) => (
@@ -98,7 +111,7 @@ function Code({ body, px }: { body: string; px: number }) {
           <span className="w-12 shrink-0 pr-4 text-right text-gray-400 select-none" aria-hidden>
             {i + 1}
           </span>
-          <code>{line || " "}</code>
+          {colored?.[i] ? <code dangerouslySetInnerHTML={{ __html: colored[i] }} /> : <code>{line || " "}</code>}
         </div>
       ))}
     </pre>
