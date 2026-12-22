@@ -10,6 +10,7 @@ const PREROLL_SEC = 0.4;
 const ONSET_SEC = 0.15; // これだけ続いたら話し始め
 const ONSET_SEC_WHILE_SPEAKING = 0.3;
 const END_SILENCE_SEC = 0.9; // これだけ静かなら話し終わり
+const EARLY_SILENCE_SEC = 0.5; // これだけ静かなら、話し終わりと決まる前に書き起こしを始めておく
 const MIN_SPEECH_SEC = 0.4; // これより短い音（咳・物音）は捨てる
 const MAX_SPEECH_SEC = 60;
 const RESUME_HOLD_SEC = 0.7; // 止めていた状態から聞き始めた直後は、先生の声の残響を拾わないよう無視する
@@ -32,6 +33,10 @@ registerProcessor("tap", Tap);
 export class VoiceActivityListener {
   onSpeechStart: () => void = () => {};
   onUtterance: (wav: Blob) => void = () => {};
+  /** 話し終わりかもしれない。このまま静かなら、同じ音声で onUtterance が呼ばれる */
+  onEarlyUtterance: (wav: Blob) => void = () => {};
+  /** 話が続いた（または聞くのをやめた）ので、onEarlyUtterance の音声は使わない */
+  onEarlyDiscard: () => void = () => {};
   onLevel: (level: number) => void = () => {};
 
   private mode: ListenMode = "listening";
@@ -46,6 +51,7 @@ export class VoiceActivityListener {
   private quiet = 0;
   private speechSec = 0;
   private hold = 0;
+  private early = false;
 
   async start() {
     this.stream = await navigator.mediaDevices.getUserMedia({
@@ -84,7 +90,20 @@ export class VoiceActivityListener {
     this.reset();
   }
 
+  private discardEarly() {
+    if (!this.early) return;
+    this.early = false;
+    this.onEarlyDiscard();
+  }
+
+  /** ここまでの発話。末尾の無音は 0.2 秒だけ残して切る（書き起こしを短くする） */
+  private utterance(sec: number, rate: number): Blob {
+    const trim = Math.max(0, Math.floor((this.quiet - 0.2) / sec));
+    return pcmToWav(resample(this.speech.slice(0, this.speech.length - trim), rate));
+  }
+
   private reset() {
+    this.discardEarly();
     this.inSpeech = false;
     this.speech = [];
     this.loud = 0;
@@ -132,13 +151,16 @@ export class VoiceActivityListener {
     this.speech.push(data);
     this.speechSec += sec;
     this.quiet = rms < threshold * 0.7 ? this.quiet + sec : 0;
+    if (this.quiet === 0) this.discardEarly();
+    const longEnough = this.speechSec - this.quiet >= MIN_SPEECH_SEC;
     if (this.quiet >= END_SILENCE_SEC || this.speechSec >= MAX_SPEECH_SEC) {
-      const voiced = this.speechSec - this.quiet;
-      // 末尾の無音は 0.2 秒だけ残して切る（書き起こしを短くする）
-      const trim = Math.max(0, Math.floor((this.quiet - 0.2) / sec));
-      const chunks = this.speech.slice(0, this.speech.length - trim);
+      const wav = longEnough ? this.utterance(sec, this.ctx.sampleRate) : null;
+      this.early = false; // 先に渡した音声はそのまま使われる
       this.reset();
-      if (voiced >= MIN_SPEECH_SEC) this.onUtterance(pcmToWav(resample(chunks, this.ctx.sampleRate)));
+      if (wav) this.onUtterance(wav);
+    } else if (!this.early && longEnough && this.quiet >= EARLY_SILENCE_SEC) {
+      this.early = true;
+      this.onEarlyUtterance(this.utterance(sec, this.ctx.sampleRate));
     }
   }
 }

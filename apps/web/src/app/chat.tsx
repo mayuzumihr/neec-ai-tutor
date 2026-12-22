@@ -168,6 +168,8 @@ export default function Chat() {
     listener.onLevel = setMicLevel;
     listener.onSpeechStart = () => utteranceHandlers.current.start();
     listener.onUtterance = (wav) => void utteranceHandlers.current.end(wav);
+    listener.onEarlyUtterance = (wav) => utteranceHandlers.current.early(wav);
+    listener.onEarlyDiscard = discardEarly;
     try {
       await listener.start();
     } catch {
@@ -196,16 +198,37 @@ export default function Chat() {
     return false;
   }
 
+  /** 音声を書き起こす。直前の先生の発言を手がかりに渡す（用語の聞き取りがよくなる） */
+  async function transcribe(wav: Blob, signal?: AbortSignal) {
+    const form = new FormData();
+    form.append("audio", wav, "voice.wav");
+    const lastTutor = [...turns].reverse().find((t) => t.role === "ASSISTANT")?.content;
+    if (lastTutor) form.append("context", lastTutor.slice(-500));
+    const res = await apiFetch("/api/voice/transcription", { method: "POST", body: form, signal });
+    if (!res.ok) throw new Error(`書き起こしに失敗しました（${res.status}）`);
+    return (await res.json()) as { text: string; silent: boolean };
+  }
+
+  // 話し終わりと決まる前に始めた書き起こし（待ち時間を縮める）。話が続いたら捨てる
+  const earlyRef = useRef<{ result: ReturnType<typeof transcribe>; abort: AbortController } | null>(null);
+  function startEarly(wav: Blob) {
+    const abort = new AbortController();
+    const result = transcribe(wav, abort.signal);
+    result.catch(() => {}); // 失敗は使うときに扱う（捨てたものは無視する）
+    earlyRef.current = { result, abort };
+  }
+  function discardEarly() {
+    earlyRef.current?.abort.abort();
+    earlyRef.current = null;
+  }
+
   async function onUtterance(wav: Blob) {
     setConvPhase("transcribing");
+    const early = earlyRef.current;
+    earlyRef.current = null;
     try {
-      const form = new FormData();
-      form.append("audio", wav, "voice.wav");
-      const lastTutor = [...turns].reverse().find((t) => t.role === "ASSISTANT")?.content;
-      if (lastTutor) form.append("context", lastTutor.slice(-500));
-      const res = await apiFetch("/api/voice/transcription", { method: "POST", body: form });
-      if (!res.ok) throw new Error(`書き起こしに失敗しました（${res.status}）`);
-      const { text } = (await res.json()) as { text: string; silent: boolean };
+      // 先に始めた分が失敗していたら、もう一度書き起こす
+      const { text } = await (early ? early.result.catch(() => transcribe(wav)) : transcribe(wav));
       if (!text) return; // 物音などは黙って捨てる
       if (voiceCommand(text)) return;
       // 先生の返答の生成中に割り込んだ発話は、生成が終わってから送る
@@ -219,8 +242,13 @@ export default function Chat() {
   }
 
   // リスナーのコールバックから、いつも最新の状態を見る関数を呼ぶ
-  const utteranceHandlers = useRef<{ start: () => void; end: (wav: Blob) => Promise<void> }>({
+  const utteranceHandlers = useRef<{
+    start: () => void;
+    early: (wav: Blob) => void;
+    end: (wav: Blob) => Promise<void>;
+  }>({
     start: () => {},
+    early: () => {},
     end: async () => {},
   });
   useEffect(() => {
@@ -229,6 +257,7 @@ export default function Chat() {
         if (speakerRef.current && speaking) speakerRef.current.interrupt();
         setConvPhase("hearing");
       },
+      early: startEarly,
       end: onUtterance,
     };
   });
@@ -290,14 +319,7 @@ export default function Chat() {
     setMic("transcribing");
     try {
       const wav = await recorder.stop();
-      const form = new FormData();
-      form.append("audio", wav, "voice.wav");
-      // 直前の先生の発言を手がかりに渡す（用語の聞き取りがよくなる）
-      const lastTutor = [...turns].reverse().find((t) => t.role === "ASSISTANT")?.content;
-      if (lastTutor) form.append("context", lastTutor.slice(-500));
-      const res = await apiFetch("/api/voice/transcription", { method: "POST", body: form });
-      if (!res.ok) throw new Error(`書き起こしに失敗しました（${res.status}）`);
-      const { text, silent } = (await res.json()) as { text: string; silent: boolean };
+      const { text, silent } = await transcribe(wav);
       if (silent || !text) {
         setError("声が聞き取れませんでした。マイクに近づいて、もう一度話してください。");
       } else {
