@@ -4,6 +4,8 @@ import { apiFetch } from "./api";
 
 const RATE = 24000;
 const LEAD_SEC = 0.08; // 最初の音の前に置く余裕（途切れを防ぐ）
+const FILLER_PAUSE_SEC = 0.25; // 相づちと返答の間
+const SILENCE = 0.01; // これより小さい音は無音とみなす
 const FENCE = /```/g;
 const BOUNDARY = /[。！？!?\n]/g;
 
@@ -23,6 +25,8 @@ export class Speaker {
   private text = "";
   private spoken = 0;
   private muted = false;
+  private fillers = new Map<string, AudioBuffer>();
+  private lastFiller = "";
 
   /** ブラウザの自動再生の制限を外す。クリックなど利用者の操作の中で呼ぶ */
   unlock() {
@@ -54,6 +58,41 @@ export class Speaker {
   /** 返答が終わった。残りを読み上げる */
   end() {
     if (this.enabled) this.flush(true);
+  }
+
+  /** 相づちの声を先に作っておく（使うときにすぐ鳴らせるように）。失敗したものは使わないだけ */
+  async prepareFillers(texts: readonly string[]) {
+    const persona = this.persona;
+    await Promise.all(
+      texts.map(async (text) => {
+        const key = `${persona}|${text}`;
+        if (this.fillers.has(key)) return;
+        try {
+          const res = await apiFetch("/api/voice/speech/stream", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text, persona }),
+          });
+          if (!res.ok || res.status === 204 || !this.ctx) return;
+          const samples = trimEnd(trimStart(toSamples(new Uint8Array(await res.arrayBuffer()))));
+          if (samples.length > 0) this.fillers.set(key, this.toBuffer(samples));
+        } catch {
+          // 相づちなしで続ける
+        }
+      }),
+    );
+  }
+
+  /** 返答を待つ間の短い相づち。用意できているものから、前回と違うものを選ぶ。begin の後に呼ぶ */
+  filler(texts: readonly string[]) {
+    if (!this.enabled || !this.ctx) return;
+    const ready = texts.filter((t) => this.fillers.has(`${this.persona}|${t}`));
+    const fresh = ready.filter((t) => t !== this.lastFiller);
+    const pool = fresh.length > 0 ? fresh : ready;
+    if (pool.length === 0) return;
+    this.lastFiller = pool[Math.floor(Math.random() * pool.length)];
+    this.schedule(this.fillers.get(`${this.persona}|${this.lastFiller}`)!);
+    this.nextAt += FILLER_PAUSE_SEC;
   }
 
   /** 試し聞き。読み上げがオフでも、指定した先生の声で 1 回だけ読む */
@@ -137,6 +176,8 @@ export class Speaker {
     const reader = body.getReader();
     let rest = new Uint8Array(0);
     let ended: Promise<void> | null = null;
+    // 話し始めは、音声の冒頭の無音（約 0.2 秒）を詰めて早く聞こえるようにする。続きの文では自然な間として残す
+    let trimming = this.nextAt < ctx.currentTime;
     try {
       for (;;) {
         const { value, done } = await reader.read();
@@ -145,27 +186,13 @@ export class Speaker {
         const bytes = new Uint8Array(rest.length + value.length);
         bytes.set(rest);
         bytes.set(value, rest.length);
-        const samples = bytes.length >> 1;
-        rest = bytes.slice(samples * 2);
-        if (samples === 0) continue;
-        const view = new DataView(bytes.buffer);
-        const buffer = ctx.createBuffer(1, samples, RATE);
-        const channel = buffer.getChannelData(0);
-        for (let i = 0; i < samples; i++) channel[i] = view.getInt16(i * 2, true) / 32768;
-        const source = ctx.createBufferSource();
-        source.buffer = buffer;
-        source.connect(ctx.destination);
-        // 間に合わなかったとき（最初の音・通信の遅れ）は、少し余裕を持って鳴らし直す
-        if (this.nextAt < ctx.currentTime + 0.02) this.nextAt = ctx.currentTime + LEAD_SEC;
-        source.start(this.nextAt);
-        this.nextAt += samples / RATE;
-        this.sources.add(source);
-        ended = new Promise((resolve) => {
-          source.onended = () => {
-            this.sources.delete(source);
-            resolve();
-          };
-        });
+        rest = bytes.slice(bytes.length & ~1);
+        let samples = toSamples(bytes);
+        if (trimming) {
+          samples = trimStart(samples);
+          if (samples.length > 0) trimming = false;
+        }
+        if (samples.length > 0) ended = this.schedule(this.toBuffer(samples));
       }
     } catch {
       // 途中で切れたら、届いた分だけ読む
@@ -175,9 +202,54 @@ export class Speaker {
     return ended;
   }
 
+  /** 前の音のすぐ後ろへ予約する。鳴り終わると解決する Promise を返す */
+  private schedule(buffer: AudioBuffer): Promise<void> {
+    const ctx = this.ctx!;
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    // 間に合わなかったとき（最初の音・通信の遅れ）は、少し余裕を持って鳴らし直す
+    if (this.nextAt < ctx.currentTime + 0.02) this.nextAt = ctx.currentTime + LEAD_SEC;
+    source.start(this.nextAt);
+    this.nextAt += buffer.duration;
+    this.sources.add(source);
+    return new Promise((resolve) => {
+      source.onended = () => {
+        this.sources.delete(source);
+        resolve();
+      };
+    });
+  }
+
+  private toBuffer(samples: Float32Array<ArrayBuffer>): AudioBuffer {
+    const buffer = this.ctx!.createBuffer(1, samples.length, RATE);
+    buffer.copyToChannel(samples, 0);
+    return buffer;
+  }
+
   private setPlaying(playing: boolean) {
     if (this.playing === playing) return;
     this.playing = playing;
     this.onSpeakingChange(playing);
   }
+}
+
+/** 16bit PCM（リトルエンディアン）を -1〜1 の値にする。端数の 1 バイトは無視する */
+function toSamples(bytes: Uint8Array): Float32Array<ArrayBuffer> {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const out = new Float32Array(bytes.length >> 1);
+  for (let i = 0; i < out.length; i++) out[i] = view.getInt16(i * 2, true) / 32768;
+  return out;
+}
+
+/** 冒頭の無音を除く（語頭が切れないよう 0.03 秒残す）。全部無音なら空 */
+function trimStart(samples: Float32Array<ArrayBuffer>): Float32Array<ArrayBuffer> {
+  const first = samples.findIndex((v) => Math.abs(v) > SILENCE);
+  return first < 0 ? new Float32Array(0) : samples.slice(Math.max(0, first - RATE * 0.03));
+}
+
+/** 末尾の無音を除く（余韻が切れないよう 0.05 秒残す） */
+function trimEnd(samples: Float32Array<ArrayBuffer>): Float32Array<ArrayBuffer> {
+  const last = samples.findLastIndex((v) => Math.abs(v) > SILENCE);
+  return samples.slice(0, last + 1 + RATE * 0.05);
 }

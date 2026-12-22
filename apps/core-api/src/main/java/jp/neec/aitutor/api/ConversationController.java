@@ -17,8 +17,10 @@ import jakarta.validation.constraints.NotNull;
 import jp.neec.aitutor.tutor.TutorConversationService;
 import jp.neec.aitutor.tutor.TutorConversationService.ChatEvent;
 import jp.neec.aitutor.user.AppUserService;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
@@ -61,10 +63,9 @@ public class ConversationController {
      * イベント: stage {stage} →（資料があれば）sources → delta ×n → done（失敗時は error）
      */
     @PostMapping(path = "/{id}/stage", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public Flux<ServerSentEvent<ChatEvent>> openStage(@PathVariable Long id, @Valid @RequestBody StageRequest request,
+    public ResponseEntity<Flux<ServerSentEvent<ChatEvent>>> openStage(@PathVariable Long id, @Valid @RequestBody StageRequest request,
                                                       @AuthenticationPrincipal OidcUser principal) {
-        return tutorConversation.openStage(id, userId(principal), request.stage(), Boolean.TRUE.equals(request.voice()))
-                .map(e -> ServerSentEvent.<ChatEvent>builder(e).event(eventName(e)).build());
+        return sse(tutorConversation.openStage(id, userId(principal), request.stage(), Boolean.TRUE.equals(request.voice())));
     }
 
     /** 評価基準（何を基準に評価するか）。学習者が学習中にいつでも見られる */
@@ -108,11 +109,19 @@ public class ConversationController {
      * イベント: user {turnId} →（資料があれば）sources {sources} → delta {text} ×n → done {turnId, model}（失敗時は error {message}）
      */
     @PostMapping(path = "/{id}/messages", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public Flux<ServerSentEvent<ChatEvent>> send(@PathVariable Long id, @Valid @RequestBody SendRequest request,
+    public ResponseEntity<Flux<ServerSentEvent<ChatEvent>>> send(@PathVariable Long id, @Valid @RequestBody SendRequest request,
                                                  @AuthenticationPrincipal OidcUser principal) {
-        return tutorConversation.send(id, userId(principal), request.content().strip(),
-                        Boolean.TRUE.equals(request.voice()))
-                .map(e -> ServerSentEvent.<ChatEvent>builder(e).event(eventName(e)).build());
+        return sse(tutorConversation.send(id, userId(principal), request.content().strip(),
+                        Boolean.TRUE.equals(request.voice())));
+    }
+
+    /**
+     * no-transform は必須。ないと web（Next.js）の中継が gzip で圧縮するために返答を最後までためてしまい、
+     * 少しずつ届かない（文字の表示も、1 文目からの読み上げも遅れる）
+     */
+    private static ResponseEntity<Flux<ServerSentEvent<ChatEvent>>> sse(Flux<ChatEvent> events) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore().noTransform())
+                .body(events.map(e -> ServerSentEvent.<ChatEvent>builder(e).event(eventName(e)).build()));
     }
 
     private static String eventName(ChatEvent e) {

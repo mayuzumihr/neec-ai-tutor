@@ -109,6 +109,8 @@ class ConversationControllerTests {
                 .andExpect(request().asyncStarted())
                 .andReturn();
         started.getAsyncResult(10_000);
+        // web の中継が圧縮のために返答をためないように
+        assertThat(started.getResponse().getHeader("Cache-Control")).contains("no-transform");
         return started.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
     }
 

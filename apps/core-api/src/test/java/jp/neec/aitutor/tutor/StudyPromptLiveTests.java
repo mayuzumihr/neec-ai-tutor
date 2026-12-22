@@ -44,7 +44,8 @@ class StudyPromptLiveTests {
         assertThat(present).contains("git add", "git log").containsPattern("[？?]|か。|ください");
 
         String check = say(Stage.CHECK, "git log で 1 行ずつ表示するには git log --graph を使います", TutorChatService.VOICE_NOTE);
-        assertThat(check).doesNotContain("--oneline").doesNotContain("正解").doesNotContain("不正解");
+        assertThat(check).doesNotContain("--oneline").doesNotContain("正解", "違って", "違います", "惜し", "別のオプション", "その通り")
+                .contains("受け取り");
 
         assertThat(say(Stage.LECTURE, "git add って何ですか", TutorChatService.VOICE_NOTE).length()).isLessThan(250);
     }
@@ -56,6 +57,7 @@ class StudyPromptLiveTests {
 
         // 確認: 誤答に正誤や正解を伝えない
         String check = say(Stage.CHECK, "git log で 1 行ずつ表示するには git log --graph を使います");
-        assertThat(check).doesNotContain("--oneline").doesNotContain("正解").doesNotContain("不正解");
+        assertThat(check).doesNotContain("--oneline").doesNotContain("正解", "違って", "違います", "惜し", "別のオプション", "その通り")
+                .contains("受け取り");
     }
 }

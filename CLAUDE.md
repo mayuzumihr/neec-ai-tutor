@@ -95,6 +95,7 @@ cd apps/web && npm run dev
 - Gemini 3 系は思考トークン（出力として課金）を大量に使う。対話は `thinking-level: LOW`（`AI_THINKING_LEVEL`）。`conversation_turn.output_tokens` は思考込み（合計 − 入力）
 - LLM は今日の日付を知らず、学習データの時点（2024 年頃）を「今」と思い込む。先生役のシステムプロンプトには毎回 `TutorChatService.DATE_NOTE` で今日の日付（`Clock` Bean、Asia/Tokyo）と「最新情報は断定しない」を入れる。日付や「最新」が関わる LLM 呼び出し（判定モデルを含む）を足すときも同様にする
 - 対話 API は SSE（イベント `user` → `delta`×n → `done`、失敗時 `error`）。POST なので web は `EventSource` ではなく `src/lib/sse.ts` で fetch の本文を読む。返答が途中で切れても `INTERRUPTED` として保存する
+- **SSE の応答には `Cache-Control: no-transform` が必須**（`ConversationController.sse`）。ないと web（Next.js）の中継が gzip 圧縮のために返答をためてしまい、少しずつ届かない（2026-12-22 に発見。1 文目の読み上げが約 0.9 秒遅れていた）。curl は既定で圧縮を求めないので、確かめるときは `Accept-Encoding: gzip` を付ける
 - 雑談ガード: 学習者の発話を LEARNING / CONSULTATION / CHITCHAT に分類して `conversation_turn.intent` に保存。CHITCHAT の連続数（LEARNING で 0 に戻る、CONSULTATION・未分類は数えない）が `tutor.guard.chitchat-threshold`（既定 3）の倍数になった返答だけ、学習へ戻す指示を足す（`learning_nudge`）。促す可能性がないときは分類を返答と並行して行い後から保存する（返答開始が約 1 秒遅れるのを避けるため）
 - 一度どこかに適用したマイグレーションは編集しない（Flyway の checksum 検証で起動失敗する）。ローカル DB は `psql -h db -U tutor -d tutor`（`DB_PASSWORD` は環境変数にある）。テストもこのローカル DB に書き込む
 - プロンプト・モデル・思考量を変えたら `/evals` を実行して前回と比べる（`RUN_EVALS=true ./mvnw test -Dtest=EvalsTests`、詳細は `evals/README.md`）。結果は `evals/results/`（gitignore 済み）。**採点（`Grader`・用途 GRADING・PREMIUM 階層）を変えたら `#grading` を必ず実行する**（評価は正式な成績のため）
@@ -111,6 +112,8 @@ cd apps/web && npm run dev
 - 先生の選択: 先生（`persona/Personas`。女性: アオイ・ヒナ・シズク、男性: レン・ソウタ・イツキ）ごとに声（日本語の声の ID）・口調、web の `character.tsx` で見た目を持つ（id で対応）。**変わるのは声・見た目・口調だけで、教える内容・ルーブリック・採点は同じ**（正式な評価のため）。口調の指示に教え方（進め方・詰め込み具合など）を書くと返答の中身が変わる（シズクで相談の返答から具体的な問いかけが消えた。実測）。選択は `app_user.persona`（`PUT /api/me/persona`）、返答した先生は `conversation_turn.persona` に残す。読み上げは `POST /api/voice/speech` の `persona` で声を選ぶ（試し聞きにも使う）。口調を変えたら `EVAL_PERSONA=<id>` で先生ごとに `/evals` の tutorReply を実行する
 - 音声入力: web が録音を 16kHz モノラル 16bit PCM WAV に変換して `POST /api/voice/transcription` へ送り、Gemini（用途 `TRANSCRIBE`、既定 LIGHT）で書き起こして入力欄に入れる（自動では送信しない）。直前の先生の発言を用語の手がかりに渡す。**無音を渡すとモデルが話していない文を作る**（実測）ので、サーバーで音量を測り（`WavAudio`）小さすぎる音声はモデルに渡さない
 - 会話モード: ブラウザがマイクの音量で話し始め（0.15 秒）・話し終わり（0.9 秒の無音）を見分け、発話ごとに書き起こして自動で送る。待ち時間を縮めるため、0.5 秒の無音で書き起こしを先に始め、0.9 秒まで静かならその結果を使い、話が続けば捨てる（約 0.4 秒短縮。実測）。話しながら書き起こす Speech-to-Text は用語の聞き間違いが多く（用語の正解率は今の Gemini 95%、Chirp 3 67%、long 37%）、採点の根拠になる発言が崩れるので使わない。**先生の読み上げ中は既定で聞かない**（スピーカーだと先生の声を拾い、割り込みと誤って読み上げを止め、その断片を発言として送った。実測）。割り込みは「割り込み可（イヤホン）」を選んだときだけ（判定を厳しくする）。返答の生成中・書き起こし中は聞かず、聞き始めの 0.7 秒は残響として無視する。単元の学習中は短い発話の「次に進みます」「評価してください」をボタンと同じ操作にする。サーバー側の保存・評価の根拠・資料検索は通常の発言と同じ。返答だけは、要求の `voice: true` で `TutorChatService.VOICE_NOTE`（2〜4 文・話し言葉・問いかけ 1 つ）を足す。短くしすぎると具体例や選択肢が落ちる（実測）。変えたら `EVAL_VOICE=true` で先生ごとに tutorReply を実行する
+- 会話モードの相づち: 返答を待つ間に「はい。」「なるほど。」「えっと。」のどれかを先生の声で返す（会話モードの開始時に作っておく。画面に出さず、保存もしない）。確認の段階では、正誤に聞こえないよう「はい。」だけにする
+- 先生の返答を `gemini-3.5-flash`（思考 MINIMAL）にすると最初の文が約 0.6 秒早いが、採用しない。確認の段階で誤りだと教えてしまい、していない学習を「前回の続き」と作った（2026-12-22 実測）
 - 読み上げの読み間違いは `SpeechText.READINGS` でかなに読み替える（実際の音声で確かめた語だけ。例: 一行・値・空の配列）。最初の 1 文は web が先に切り出して送る
 - 実 LLM を呼ぶテストは `*LiveTests` で、`RUN_LLM_TESTS=true` のときだけ動く（課金されるため）
 - Hikari のプールは 5、Cloud Run の max-instances は 2（VM の DB 接続数を抑える）

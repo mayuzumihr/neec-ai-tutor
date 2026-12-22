@@ -26,6 +26,10 @@ type Source = {
 };
 /** 選べる先生（声・見た目・口調だけが違い、教える内容と評価は同じ） */
 type Persona = { id: string; name: string; description: string };
+/** 会話モードで返答を待つ間の相づち（画面には出さず、保存もしない）。同意や正解に聞こえる言葉は入れない */
+const NEUTRAL_FILLERS = ["はい。"] as const;
+const FILLERS = [...NEUTRAL_FILLERS, "なるほど。", "えっと。"] as const;
+
 const PREVIEW_TEXT = "こんにちは！一緒に勉強していきましょう。わからないところは、いつでも聞いてくださいね。";
 
 type Turn = {
@@ -281,6 +285,14 @@ export default function Chat() {
   });
   useEffect(() => () => listenerRef.current?.stop(), []);
 
+  // 会話モードの間は、選んでいる先生の声で相づちを用意しておく
+  useEffect(() => {
+    if (convOn && speakerRef.current) {
+      speakerRef.current.persona = persona;
+      void speakerRef.current.prepareFillers(FILLERS);
+    }
+  }, [convOn, persona]);
+
   const convStatus = !convOn
     ? ""
     : convPhase === "hearing"
@@ -490,6 +502,8 @@ export default function Chat() {
     ]);
     const voice = speaker();
     voice.begin();
+    // 会話モードでは、返答を待つ間に短い相づちを返す。確認の段階では正誤に聞こえない「はい。」だけにする
+    if (withUser && convOn) voice.filler(current?.stage === "CHECK" ? NEUTRAL_FILLERS : FILLERS);
     try {
       const res = await apiFetch(url, {
         method: "POST",
