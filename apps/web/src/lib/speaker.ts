@@ -6,6 +6,7 @@ const RATE = 24000;
 const LEAD_SEC = 0.08; // 最初の音の前に置く余裕（途切れを防ぐ）
 const FILLER_PAUSE_SEC = 0.25; // 相づちと返答の間
 const SILENCE = 0.01; // これより小さい音は無音とみなす
+const CHARS_PER_SEC = 7; // 読む速さの目安（文の声が届き終わるまでの位置の見積もり）
 const FENCE = /```/g;
 const BOUNDARY = /[。！？!?\n]/g;
 
@@ -16,7 +17,9 @@ export class Speaker {
   onSpeakingChange: (speaking: boolean) => void = () => {};
 
   private ctx: AudioContext | null = null;
-  private queue: Promise<ReadableStream<Uint8Array> | null>[] = [];
+  private queue: { body: Promise<ReadableStream<Uint8Array> | null>; from: number; to: number }[] = [];
+  // 声と文字の対応。at 秒から、返答の from〜to 文字目を読む（seconds は届き終わると決まる）
+  private marks: { at: number; from: number; to: number; seconds: number | null }[] = [];
   private playing = false;
   private sources = new Set<AudioBufferSourceNode>();
   private nextAt = 0;
@@ -60,6 +63,22 @@ export class Speaker {
     if (this.enabled) this.flush(true);
   }
 
+  /** いま返答の何文字目を読んでいるか（メッセージ枠を声に合わせて進めるため）。読んでいなければ null */
+  position(): number | null {
+    const now = this.ctx?.currentTime ?? 0;
+    const mark = this.marks.findLast((m) => m.at <= now);
+    if (!this.playing || !mark) return null;
+    const length = mark.to - mark.from;
+    const read = (now - mark.at) * (mark.seconds ? length / mark.seconds : CHARS_PER_SEC);
+    return mark.from + Math.min(length - 1, Math.floor(read));
+  }
+
+  /** 返答ではない案内を読む（position は動かさない） */
+  say(text: string) {
+    this.begin();
+    if (this.enabled) this.enqueue(text, -1);
+  }
+
   /** 相づちの声を先に作っておく（使うときにすぐ鳴らせるように）。失敗したものは使わないだけ */
   async prepareFillers(texts: readonly string[]) {
     const persona = this.persona;
@@ -99,12 +118,13 @@ export class Speaker {
   preview(text: string, persona: string) {
     this.begin();
     this.unlock();
-    this.enqueue(text, persona);
+    this.enqueue(text, -1, persona);
   }
 
   stop() {
     this.generation++;
     this.queue = [];
+    this.marks = [];
     this.abort.abort(); // 読まない分の生成も止める
     this.abort = new AbortController();
     for (const source of this.sources) source.stop();
@@ -131,17 +151,21 @@ export class Speaker {
     }
     if (cut <= 0) return;
     const sentence = rest.slice(0, cut);
+    const from = this.spoken + (sentence.length - sentence.trimStart().length);
     this.spoken += cut;
-    if (sentence.trim()) this.enqueue(sentence);
+    if (sentence.trim()) this.enqueue(sentence, from);
     // 最初の 1 文だけを切り出したときは、届いている続きもすぐに送る
     if (!final && this.spoken === cut) this.flush(false);
   }
 
-  private enqueue(text: string, persona = this.persona) {
+  /** from は返答の中での位置。返答ではない文は -1 */
+  private enqueue(text: string, from: number, persona = this.persona) {
     const generation = this.generation;
     // 取得は先に始めておき、再生は送った順に行う
-    this.queue.push(
-      apiFetch("/api/voice/speech/stream", {
+    this.queue.push({
+      from,
+      to: from + text.trim().length,
+      body: apiFetch("/api/voice/speech/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: text.slice(0, 4000), persona }),
@@ -149,7 +173,7 @@ export class Speaker {
       })
         .then((r) => (r.ok && r.status !== 204 ? r.body : null))
         .catch(() => null),
-    );
+    });
     if (!this.playing) void this.playLoop(generation);
   }
 
@@ -163,19 +187,26 @@ export class Speaker {
         if (this.queue.length === 0) break;
         continue;
       }
-      const body = await this.queue.shift()!;
-      if (body && generation === this.generation) ended = (await this.play(body, generation)) ?? ended;
+      const { body: pending, from, to } = this.queue.shift()!;
+      const body = await pending;
+      if (body && generation === this.generation) ended = (await this.play(body, generation, from, to)) ?? ended;
     }
     if (generation === this.generation) this.setPlaying(false);
   }
 
   /** 届いた分から順に、前の音のすぐ後ろへ予約する。最後の音が鳴り終わると解決する Promise を返す */
-  private async play(body: ReadableStream<Uint8Array>, generation: number): Promise<Promise<void> | null> {
+  private async play(
+    body: ReadableStream<Uint8Array>,
+    generation: number,
+    from: number,
+    to: number,
+  ): Promise<Promise<void> | null> {
     const ctx = this.ctx;
     if (!ctx) return null;
     const reader = body.getReader();
     let rest = new Uint8Array(0);
     let ended: Promise<void> | null = null;
+    let mark: (typeof this.marks)[number] | null = null;
     // 話し始めは、音声の冒頭の無音（約 0.2 秒）を詰めて早く聞こえるようにする。続きの文では自然な間として残す
     let trimming = this.nextAt < ctx.currentTime;
     try {
@@ -192,8 +223,15 @@ export class Speaker {
           samples = trimStart(samples);
           if (samples.length > 0) trimming = false;
         }
-        if (samples.length > 0) ended = this.schedule(this.toBuffer(samples));
+        if (samples.length === 0) continue;
+        const buffer = this.toBuffer(samples);
+        ended = this.schedule(buffer);
+        if (from >= 0 && !mark) {
+          mark = { at: this.nextAt - buffer.duration, from, to, seconds: null };
+          this.marks.push(mark);
+        }
       }
+      if (mark && generation === this.generation) mark.seconds = this.nextAt - mark.at;
     } catch {
       // 途中で切れたら、届いた分だけ読む
     } finally {

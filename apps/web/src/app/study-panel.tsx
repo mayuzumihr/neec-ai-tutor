@@ -42,15 +42,6 @@ export type Evaluation = {
   }[];
 };
 
-/** 発話へ移動して一時的に強調する（評価の根拠を確かめるため） */
-function jumpToTurn(id: number) {
-  const el = document.getElementById(`turn-${id}`);
-  if (!el) return;
-  el.scrollIntoView({ behavior: "smooth", block: "center" });
-  el.classList.add("ring-2", "ring-amber-400");
-  setTimeout(() => el.classList.remove("ring-2", "ring-amber-400"), 2000);
-}
-
 /** 単元の学習の段階表示・次へ進むボタン・評価基準・評価結果 */
 export default function StudyPanel({
   unitTitle,
@@ -60,6 +51,7 @@ export default function StudyPanel({
   evaluation,
   onNext,
   onEvaluate,
+  onJumpToTurn,
 }: {
   unitTitle: string;
   stage: Stage;
@@ -68,6 +60,8 @@ export default function StudyPanel({
   evaluation: Evaluation | null;
   onNext: (s: Stage) => void;
   onEvaluate: () => void;
+  /** 会話ログを開いて、根拠の発話へ移動する */
+  onJumpToTurn: (id: number) => void;
 }) {
   const [showRubric, setShowRubric] = useState(false);
   const [showEval, setShowEval] = useState(true);
@@ -172,7 +166,7 @@ export default function StudyPanel({
                     <p className="text-gray-500">
                       根拠:{" "}
                       {i.evidenceTurnIds.map((id) => (
-                        <button key={id} onClick={() => jumpToTurn(id)} className="mr-2 text-blue-600 underline">
+                        <button key={id} onClick={() => onJumpToTurn(id)} className="mr-2 text-blue-600 underline">
                           回答 #{id}
                         </button>
                       ))}

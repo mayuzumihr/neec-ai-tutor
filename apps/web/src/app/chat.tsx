@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { readSse } from "@/lib/sse";
 import { Speaker } from "@/lib/speaker";
@@ -7,8 +7,9 @@ import { VoiceRecorder } from "@/lib/recorder";
 import { VoiceActivityListener } from "@/lib/listener";
 import { type Mood, moodOfReply } from "@/lib/mood";
 import Character from "./character";
+import NovelStage from "./novel-stage";
 import Materials from "./materials";
-import StudyPanel, { type Evaluation, type Rubric, type Stage, nextStage, stageLabel } from "./study-panel";
+import StudyPanel, { type Evaluation, type Rubric, type Stage, nextStage } from "./study-panel";
 
 type Conversation = {
   id: number;
@@ -32,7 +33,7 @@ const FILLERS = [...NEUTRAL_FILLERS, "なるほど。", "えっと。"] as const
 
 const PREVIEW_TEXT = "こんにちは！一緒に勉強していきましょう。わからないところは、いつでも聞いてくださいね。";
 
-type Turn = {
+export type Turn = {
   id: number | null; // 送信中・生成中は null
   role: "USER" | "ASSISTANT";
   content: string;
@@ -48,7 +49,12 @@ export default function Chat() {
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const [logOpen, setLogOpen] = useState(false);
+  const [logTarget, setLogTarget] = useState<{ id: number } | null>(null);
+  const changeLogOpen = useCallback((open: boolean) => {
+    setLogOpen(open);
+    setLogTarget(null);
+  }, []);
   const [current, setCurrent] = useState<Conversation | null>(null);
   const [rubric, setRubric] = useState<Rubric | null>(null);
   const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
@@ -381,10 +387,6 @@ export default function Chat() {
       .then(setConversations);
   }, []);
 
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [turns]);
-
   function newConversation() {
     setCurrentId(null);
     setCurrent(null);
@@ -445,10 +447,7 @@ export default function Chat() {
       const good = result.items.every((i) => i.level !== null && i.level >= i.maxLevel - 1);
       setEvalMood({ id: currentId, turns: turns.length, mood: good ? "praise" : "encourage" });
       if (convOn) {
-        const v = speaker();
-        v.begin();
-        v.push("評価が終わりました。画面で結果を確認してください。分からなかったところを、一緒に振り返りましょう。");
-        v.end();
+        speaker().say("評価が終わりました。画面で結果を確認してください。分からなかったところを、一緒に振り返りましょう。");
       }
       setCurrent((c) => (c ? { ...c, stage: "DONE" } : c));
     } catch (e) {
@@ -578,7 +577,7 @@ export default function Chat() {
         </div>
       </aside>
 
-      <section className="flex min-w-0 flex-1 flex-col">
+      <section className="flex min-w-0 flex-1 flex-col overflow-y-auto">
         {current?.stage && current.id === currentId && (
           <StudyPanel
             unitTitle={current.unitTitle ?? ""}
@@ -588,56 +587,37 @@ export default function Chat() {
             evaluation={evaluation}
             onNext={advance}
             onEvaluate={evaluate}
+            onJumpToTurn={(id) => {
+              setLogOpen(true);
+              setLogTarget({ id });
+            }}
           />
         )}
-        <div className="flex-1 space-y-4 overflow-y-auto p-6">
-          {turns.length === 0 && !current?.stage && (
-            <p className="text-gray-500">
-              先生に、学びたいことや分からないことを話しかけてみましょう。
-            </p>
-          )}
-          {turns.map((t, i) => (
-            <div
-              key={t.id ?? `pending-${i}`}
-              className={t.role === "USER" ? "flex justify-end" : "flex"}
-            >
-              <div
-                id={t.id ? `turn-${t.id}` : undefined}
-                title={t.id && t.role === "USER" ? `回答 #${t.id}${t.stage ? `（${stageLabel(t.stage)}）` : ""}` : undefined}
-                className={`max-w-[75%] transition-shadow whitespace-pre-wrap rounded-2xl px-4 py-2 ${
-                  t.role === "USER"
-                    ? "bg-blue-600 text-white"
-                    : "bg-gray-100 text-gray-900"
-                }`}
-              >
-                {t.content || (t.status === "STREAMING" ? "…" : "")}
-                {t.sources && t.sources.length > 0 && (
-                  <span className="mt-2 block border-t border-gray-200 pt-1 text-xs text-gray-500">
-                    出典:{" "}
-                    {t.sources.map((s) => (
-                      <span key={s.rank} className="mr-2">
-                        [{s.rank}] {s.filename}
-                        {s.pageNumber ? ` p.${s.pageNumber}` : ""}
-                        {s.materialId === null ? "（削除済み）" : ""}
-                      </span>
-                    ))}
-                  </span>
-                )}
-                {t.status === "INTERRUPTED" && (
-                  <span className="mt-1 block text-xs text-red-600">
-                    （返答が途中で止まりました）
-                  </span>
-                )}
-              </div>
-            </div>
-          ))}
-          {busyNote && <p className="text-sm text-gray-500">{busyNote}</p>}
-          <div ref={bottomRef} />
-        </div>
+        <NovelStage
+          conversationId={currentId}
+          turns={turns}
+          personaId={persona ?? "aoi"}
+          tutorName={currentPersona?.name ?? "先生"}
+          busyNote={busyNote}
+          hearing={convOn && convPhase !== "listening"}
+          speaking={speaking}
+          check={current?.stage === "CHECK"}
+          evalCut={
+            evalMood && evalMood.id === currentId && evalMood.turns === turns.length
+              ? evalMood.mood === "praise"
+                ? "stand-praise"
+                : "bust-encourage"
+              : null
+          }
+          voicePosition={() => speakerRef.current?.position() ?? null}
+          logOpen={logOpen}
+          logTarget={logTarget}
+          onLogOpenChange={changeLogOpen}
+        />
 
-        {error && <p className="px-6 pb-2 text-sm text-red-600">{error}</p>}
+        {error && <p className="px-6 pt-2 text-sm text-red-600">{error}</p>}
         {convOn && (
-          <p className="flex items-center gap-2 px-6 pb-2 text-sm text-green-800">
+          <p className="flex items-center gap-2 px-6 pt-2 text-sm text-green-800">
             <span
               className="inline-block h-2 rounded bg-green-500 transition-all"
               style={{ width: `${8 + micLevel * 60}px` }}
@@ -651,7 +631,7 @@ export default function Chat() {
         )}
 
         <form
-          className="flex gap-2 border-t border-gray-200 p-4"
+          className="sticky bottom-0 z-30 flex gap-2 border-t border-gray-200 bg-white p-4"
           onSubmit={(e) => {
             e.preventDefault();
             send();
