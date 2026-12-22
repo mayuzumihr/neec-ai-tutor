@@ -6,6 +6,12 @@ const coreApi = process.env.CORE_API_URL ?? "http://localhost:8080";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // Tailwind CSS の変換。これと globals.css の @import "tailwindcss" の両方がないと、クラスが一切効かない
+  turbopack: {
+    rules: {
+      "*.css": { loaders: ["@tailwindcss/turbopack"] },
+    },
+  },
   experimental: {
     // 中継（rewrites）の本文サイズ上限。既定 10MB だと資料のアップロード（20MB まで）が途中で切れる
     proxyClientMaxBodySize: "21mb",
