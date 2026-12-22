@@ -70,11 +70,12 @@ export default function NovelStage({
   const [position, setPosition] = useState({ key: "", page: 0 });
   const pageIndex = position.key === replyKey ? Math.min(position.page, Math.max(0, pages.length - 1)) : 0;
   const page = pages[pageIndex];
-  const hasNext = pageIndex < pages.length - 1;
 
   // コード・図・表。返答の中で出てきたら自動で開き、次の返答で閉じる。「図・コード」で開いたら閉じるまで開いておく
   const figures = figuresOf(turns);
-  const shownFigure = pages.slice(0, pageIndex + 1).findLast((p) => p.kind !== "text");
+  // 直前のセリフと同時に見せる（読み上げは図などを飛ばして進むので、図のページで止まらない）
+  const isFigure = (i: number) => i >= 0 && i < pages.length && pages[i].kind !== "text";
+  const shownFigure = pages.slice(0, pageIndex + (isFigure(pageIndex + 1) ? 2 : 1)).findLast((p) => p.kind !== "text");
   const autoFigure = shownFigure ? figureId(turns.length - 1, shownFigure.start) : null;
   const [boardPinned, setBoardPinned] = useState(false);
   const [boardClosed, setBoardClosed] = useState("");
@@ -85,6 +86,10 @@ export default function NovelStage({
   const figureKey = `${conversationId}/${autoFigure}`;
   const wanted = picked?.auto === figureKey ? picked.id : autoFigure;
   const figure = figures.find((f) => f.id === wanted) ?? figures.at(-1);
+  // 大きく出していれば、セリフと同時に見せた図などのページは飛ばす
+  const nextPage = pageIndex + (boardOpen && page?.kind === "text" && isFigure(pageIndex + 1) ? 2 : 1);
+  const prevPage = pageIndex - (boardOpen && isFigure(pageIndex - 1) && pages[pageIndex - 2]?.kind === "text" ? 2 : 1);
+  const hasNext = nextPage < pages.length;
   function closeBoard() {
     setBoardPinned(false);
     setBoardClosed(replyKey);
@@ -121,10 +126,10 @@ export default function NovelStage({
 
   function advance() {
     if (typing) setTyped({ key: textKey, count: text.length });
-    else if (hasNext) setPosition({ key: replyKey, page: pageIndex + 1 });
+    else if (hasNext) setPosition({ key: replyKey, page: nextPage });
   }
   function back() {
-    if (pageIndex > 0) setPosition({ key: replyKey, page: pageIndex - 1 });
+    if (pageIndex > 0) setPosition({ key: replyKey, page: prevPage });
   }
 
   // 読み上げ中は、声がページをまたいだときに進む（学習者がクリックで先を読んでいても、戻すのは次にまたいだとき）
@@ -150,9 +155,9 @@ export default function NovelStage({
   const autoNext = settings.auto && hasNext && !typing && !speaking && !logOpen && !settingsOpen;
   useEffect(() => {
     if (!autoNext) return;
-    const timer = setTimeout(() => setPosition({ key: replyKey, page: pageIndex + 1 }), 1000 + text.length * 60);
+    const timer = setTimeout(() => setPosition({ key: replyKey, page: nextPage }), 1000 + text.length * 60);
     return () => clearTimeout(timer);
-  }, [autoNext, replyKey, pageIndex, text.length]);
+  }, [autoNext, replyKey, nextPage, text.length]);
 
   useEffect(() => {
     if (!logOpen && !settingsOpen) return;

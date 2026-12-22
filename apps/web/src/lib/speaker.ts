@@ -196,7 +196,7 @@ export class Speaker {
     if (!final) {
       for (const m of rest.matchAll(BOUNDARY)) {
         const end = m.index + 1;
-        // コードブロックの途中では区切らない（閉じてからまとめて送る。サーバーが「画面で確認」に置き換える）
+        // コードブロックの途中では区切らない（閉じてからまとめて送る。サーバーが読み上げから除く）
         const fences = (this.text.slice(0, this.spoken + end).match(FENCE) ?? []).length;
         if (fences % 2 === 0) {
           cut = end;

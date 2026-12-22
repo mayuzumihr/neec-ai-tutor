@@ -11,12 +11,7 @@ public final class SpeechText {
     /** 1 回の読み上げの上限（文字）。web は文ごとに区切って送る */
     public static final int MAX_CHARS = 1000;
 
-    static final String CODE_PLACEHOLDER = "（コードは画面で確認してください）";
-
-    static final String FIGURE_PLACEHOLDER = "（図は画面で確認してください）";
-    static final String TABLE_PLACEHOLDER = "（表は画面で確認してください）";
-
-    private static final Pattern FIGURE_BLOCK = Pattern.compile("```mermaid[\\s\\S]*?(```|$)");
+    // コード・図・表は読み上げない。「画面を見てください」などの案内も足さない（先生がセリフの中で言うため）
     private static final Pattern CODE_BLOCK = Pattern.compile("```[\\s\\S]*?(```|$)");
     private static final Pattern INLINE_CODE = Pattern.compile("`([^`]*)`");
     private static final Pattern CITATION = Pattern.compile("\\s*\\[\\d+\\]");
@@ -26,8 +21,6 @@ public final class SpeechText {
     private static final Pattern BULLET = Pattern.compile("(?m)^\\s*([-*+]|\\d+[.)])\\s+");
     private static final Pattern EMPHASIS = Pattern.compile("(\\*\\*|__|\\*|~~)");
     private static final Pattern TABLE_RULE = Pattern.compile("(?m)^\\s*\\|?\\s*:?-{3,}.*$");
-    // 表は読み上げない。web は 1 行ずつ送ってくるので、区切り線（|---|---|）の行だけを案内に置き換え、ほかの行は消す
-    private static final Pattern TABLE_HEAD_RULE = Pattern.compile("(?m)^\\s*\\|\\s*:?-{3,}:?\\s*\\|.*$");
     private static final Pattern TABLE_ROW = Pattern.compile("(?m)^\\s*\\|.*\\|\\s*$");
 
     /**
@@ -43,9 +36,7 @@ public final class SpeechText {
 
     public static String forSpeech(String markdown) {
         if (markdown == null) return "";
-        String s = FIGURE_BLOCK.matcher(markdown).replaceAll(FIGURE_PLACEHOLDER);
-        s = CODE_BLOCK.matcher(s).replaceAll(CODE_PLACEHOLDER);
-        s = TABLE_HEAD_RULE.matcher(s).replaceAll(TABLE_PLACEHOLDER);
+        String s = CODE_BLOCK.matcher(markdown).replaceAll("");
         s = TABLE_ROW.matcher(s).replaceAll("");
         s = LINK.matcher(s).replaceAll("$1");
         s = URL.matcher(s).replaceAll("リンク");

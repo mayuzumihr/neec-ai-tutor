@@ -22,22 +22,21 @@ class SpeechTextTests {
                 """;
         assertThat(SpeechText.forSpeech(md)).isEqualTo(
                 "リスト内包表記 とても便利です。たとえば [x * 2 for x in nums] のように書きます。 "
-                        + SpeechText.CODE_PLACEHOLDER
-                        + " 短く書ける 読みやすい 詳しくは 公式ドキュメント や リンク を見てください。");
+                        + "短く書ける 読みやすい 詳しくは 公式ドキュメント や リンク を見てください。");
     }
 
     @Test
-    void unclosedCodeBlockWhileStreamingIsReplacedToo() {
+    void unclosedCodeBlockWhileStreamingIsNotRead() {
         assertThat(SpeechText.forSpeech("次のように書きます。\n```java\nint x = 1;"))
-                .isEqualTo("次のように書きます。 " + SpeechText.CODE_PLACEHOLDER);
+                .isEqualTo("次のように書きます。");
     }
 
     @Test
     void figuresAndTablesAreNotRead() {
         assertThat(SpeechText.forSpeech("図にします。\n```mermaid\nflowchart LR\nA-->B\n```\n矢印に注目してください。"))
-                .isEqualTo("図にします。 " + SpeechText.FIGURE_PLACEHOLDER + " 矢印に注目してください。");
+                .isEqualTo("図にします。 矢印に注目してください。");
         assertThat(SpeechText.forSpeech("| 命令 | 役割 |\n|---|:---:|\n| add | 選ぶ |\n違いは何でしょう。"))
-                .isEqualTo(SpeechText.TABLE_PLACEHOLDER + " 違いは何でしょう。");
+                .isEqualTo("違いは何でしょう。");
         assertThat(SpeechText.forSpeech("| add | 選ぶ |\n")).isEmpty();
         assertThat(SpeechText.forSpeech("a || b は「または」です。")).contains("または");
     }
