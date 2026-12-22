@@ -7,9 +7,9 @@ const RATE = 24000;
 const LEAD_SEC = 0.08; // 最初の音の前に置く余裕（途切れを防ぐ）
 const FILLER_PAUSE_SEC = 0.15; // つなぎの一言と返答の間
 const FILLER_WORKERS = 3; // 間の声を同時にいくつ作るか
-const SOFT_SEC = 0.7; // この時間、返答の文字が届かなければ、小さな息か「んー」（しないこともある）
-const SOFT_RATE = 0.7; // 息や「んー」を入れる割合。毎回だとくどい
-const WORD_SEC = 3.5; // 長くかかっているとき、一言だけ
+const SOFT_SEC = 0.7; // この時間、返答の文字が届かなければ、小さな息（しないこともある）
+const SOFT_RATE = 0.5; // 息を入れる割合。毎回だとくどい
+const WORD_SEC = 5; // 長くかかっているとき、一言だけ
 const SILENCE = 0.01; // これより小さい音は無音とみなす
 const CHARS_PER_SEC = 7; // 読む速さの目安（文の声が届き終わるまでの位置の見積もり）
 const FENCE = /```/g;
@@ -111,7 +111,7 @@ export class Speaker {
   }
 
   /**
-   * 返答を待つ間を取る。すぐには声を出さず、少し間があいたら小さな息か「んー」、長くかかるときだけ一言。
+   * 返答を待つ間を取る。すぐには声を出さず、少し間があいたら小さな息、長くかかるときだけ一言。
    * 返答の文字が届いた後は何も足さない。begin の後に呼ぶ
    */
   waitWith(set: FillerSet) {
@@ -144,7 +144,7 @@ export class Speaker {
     return this.fillers.get(`${this.persona}|${this.lastFiller}`)!;
   }
 
-  /** 息や「んー」。返答の声の順番には入れず、返答が来たら引っ込める（hushSoft） */
+  /** 息。返答の声の順番には入れず、返答が来たら引っ込める（hushSoft） */
   private playSoft(buffer: AudioBuffer) {
     const ctx = this.ctx!;
     const source = ctx.createBufferSource();

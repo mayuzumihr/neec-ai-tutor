@@ -1,5 +1,6 @@
 "use client";
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
+import type { MermaidConfig } from "mermaid";
 import { type Figure, tableRows } from "@/lib/figures";
 
 const ICONS = { code: "⌨", diagram: "🔀", table: "▦" } as const;
@@ -124,22 +125,80 @@ function Table({ body, px }: { body: string; px: number }) {
   );
 }
 
+const MERMAID_CONFIG: MermaidConfig = {
+  startOnLoad: false,
+  securityLevel: "strict",
+  theme: "base",
+  themeVariables: {
+    fontFamily: '"Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI", Meiryo, sans-serif',
+    fontSize: "16px",
+    textColor: "#1e293b",
+    lineColor: "#64748b",
+    primaryColor: "#f0f9ff",
+    primaryTextColor: "#0f172a",
+    primaryBorderColor: "#7dd3fc",
+    secondaryColor: "#f1f5f9",
+    tertiaryColor: "#f8fafc",
+    clusterBkg: "#f8fafc",
+    clusterBorder: "#cbd5e1",
+    edgeLabelBackground: "#ffffff",
+    noteBkgColor: "#fef9c3",
+    noteBorderColor: "#facc15",
+    noteTextColor: "#422006",
+    actorBkg: "#e0f2fe",
+    actorBorder: "#38bdf8",
+    actorLineColor: "#94a3b8",
+    signalColor: "#475569",
+    signalTextColor: "#0f172a",
+    sequenceNumberColor: "#ffffff",
+    labelBoxBkgColor: "#e0e7ff",
+    labelBoxBorderColor: "#818cf8",
+  },
+  // 幅が狭いと「ディレクト／リ」のように言葉の途中で折り返される
+  flowchart: { curve: "basis", nodeSpacing: 40, rankSpacing: 50, padding: 14, wrappingWidth: 300, subGraphTitleMargin: { top: 4, bottom: 12 } },
+  sequence: { mirrorActors: false, messageMargin: 40 },
+};
+
+/** フローチャートの印（先生への指示 FIGURE_NOTE の :::key など）の色 */
+const MARKS = [
+  "classDef key fill:#fef3c7,stroke:#f59e0b,stroke-width:3px,color:#451a03",
+  "classDef data fill:#ede9fe,stroke:#a78bfa,color:#2e1065",
+  "classDef ok fill:#dcfce7,stroke:#4ade80,color:#052e16",
+  "classDef ng fill:#fee2e2,stroke:#f87171,color:#450a0a",
+];
+
+const DIRECTION = /^(\s*(?:flowchart|graph)\s+)(LR|RL|TB|TD|BT)\b/;
+
+function withMarks(text: string): string {
+  return /^\s*(?:flowchart|graph)\b/.test(text) ? `${text}\n${MARKS.join("\n")}` : text;
+}
+
 /** Mermaid の図。描けない書き方だったときは、元の文字をそのまま見せる */
 function Diagram({ source, label, px }: { source: string; label: string; px: number }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [large, setLarge] = useState(false);
   const [state, setState] = useState<{ url: string; width: number; height: number } | "drawing" | "failed">("drawing");
   useEffect(() => {
     let alive = true;
     // 図を使うときだけ読み込む（大きいライブラリのため）
     import("mermaid")
       .then(async ({ default: mermaid }) => {
-        mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "default" });
+        mermaid.initialize(MERMAID_CONFIG);
         const draw = async (text: string) => (await mermaid.render(`figure-${crypto.randomUUID()}`, text)).svg;
         // シーケンス図の名前は " で囲むと、そのまま表示されてしまう
-        const text = source.replace(/^(\s*(?:participant|actor)\s+\S+\s+as\s+)"(.*)"\s*$/gm, "$1$2");
+        // actor（人の絵）は、2 行の名前が絵に重なるので participant（箱）にする
+        const text = withMarks(
+          source.replace(/^(\s*(?:participant|actor)\s+\S+\s+as\s+)"(.*)"\s*$/gm, "$1$2").replace(/^(\s*)actor(\s)/gm, "$1participant$2"),
+        );
         let svg = await draw(text);
-        // 横に長いフローチャートは、縮めると字が読めないので縦に描き直す
-        const vertical = text.replace(/^(\s*(?:flowchart|graph)\s+)(?:LR|RL)\b/, "$1TB");
-        if (vertical !== text && sizeOf(svg).width > 3 * sizeOf(svg).height) svg = await draw(vertical);
+        // フローチャートは縦と横の両方で描き、今の枠に大きく収まる方を使う
+        const turned = text.replace(DIRECTION, (_, head: string, dir: string) => head + (/LR|RL/.test(dir) ? "TB" : "LR"));
+        if (turned !== text && box.current) {
+          const { clientWidth, clientHeight } = box.current;
+          const fit = (s: string) => Math.min(clientWidth / sizeOf(s).width, clientHeight / sizeOf(s).height);
+          const other = await draw(turned).catch(() => svg);
+          if (fit(other) > fit(svg) * 1.1) svg = other;
+        }
         // LLM の出力から作った SVG なので、ページに直接埋め込まず画像として出す（中のスクリプトは動かない）
         if (alive) setState({ url: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, ...sizeOf(svg) });
       })
@@ -149,7 +208,13 @@ function Diagram({ source, label, px }: { source: string; label: string; px: num
     };
   }, [source]);
 
-  if (state === "drawing") return <p className="p-6 text-gray-500">図を描いています…</p>;
+  if (state === "drawing") {
+    return (
+      <div ref={box} className="h-full p-6 text-gray-500">
+        図を描いています…
+      </div>
+    );
+  }
   if (state === "failed") {
     return (
       <>
@@ -161,13 +226,29 @@ function Diagram({ source, label, px }: { source: string; label: string; px: num
   // スマホでは、字が読めなくなるまでは縮めない（はみ出した分は指で動かして見る）
   const least = { "--w": `${state.width * 0.8}px`, "--h": `${state.height * 0.8}px` } as CSSProperties;
   return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={state.url}
-      alt={label}
-      style={least}
-      className="h-full w-full object-contain p-2 max-md:min-h-(--h) max-md:min-w-(--w) md:p-4 [@media(max-height:480px)]:min-h-(--h)"
-    />
+    <>
+      {/* 高さ 0 で置き、図をスクロールしても右上に残す */}
+      <div className="sticky top-0 left-0 z-10 flex h-0 justify-end">
+        <button
+          onClick={() => setLarge(!large)}
+          aria-pressed={large}
+          className="m-2 h-fit rounded border border-gray-300 bg-white/90 px-3 py-1.5 text-xs hover:bg-gray-100 lg:px-2 lg:py-0.5"
+        >
+          {large ? "全体を見る" : "拡大"}
+        </button>
+      </div>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={state.url}
+        alt={label}
+        style={large ? { width: state.width * 1.25, height: state.height * 1.25 } : least}
+        className={
+          large
+            ? "mx-auto max-w-none p-4"
+            : "h-full w-full object-contain p-2 max-md:min-h-(--h) max-md:min-w-(--w) md:p-4 [@media(max-height:480px)]:min-h-(--h)"
+        }
+      />
+    </>
   );
 }
 
