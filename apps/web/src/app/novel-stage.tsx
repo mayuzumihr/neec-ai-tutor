@@ -172,8 +172,11 @@ export default function NovelStage({
             height={c.startsWith("stand") ? 1264 : 1024}
             unoptimized
             loading="eager"
-            className={`absolute bottom-0 left-1/2 w-auto max-w-none -translate-x-1/2 transition-opacity duration-300 motion-reduce:transition-none ${
-              c.startsWith("stand") ? "h-[98%]" : "h-[88%]"
+            className={`absolute left-1/2 w-auto max-w-none -translate-x-1/2 transition-opacity duration-300 motion-reduce:transition-none ${
+              c.startsWith("stand")
+                ? "bottom-0 h-[98%]"
+                : // 少し上げた分、絵の下端が見えないようにメッセージ枠の裏でぼかす
+                  "bottom-[3%] h-[88%] [mask-image:linear-gradient(to_bottom,black_88%,transparent)]"
             } ${c === cut ? "opacity-100" : "opacity-0"}`}
           />
         ))}
