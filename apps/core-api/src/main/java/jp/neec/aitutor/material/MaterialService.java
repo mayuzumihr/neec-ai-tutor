@@ -12,13 +12,15 @@ public class MaterialService {
 
     private final MaterialRepository materials;
     private final ChunkRepository chunks;
+    private final ContentRepository contents;
     private final MaterialStorage storage;
     private final Embedder embedder;
 
-    public MaterialService(MaterialRepository materials, ChunkRepository chunks, MaterialStorage storage,
-                           Embedder embedder) {
+    public MaterialService(MaterialRepository materials, ChunkRepository chunks, ContentRepository contents,
+                           MaterialStorage storage, Embedder embedder) {
         this.materials = materials;
         this.chunks = chunks;
+        this.contents = contents;
         this.storage = storage;
         this.embedder = embedder;
     }
@@ -32,7 +34,10 @@ public class MaterialService {
     public void delete(Long materialId, Long userId) {
         Material m = materials.findByIdAndUserId(materialId, userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-        materials.delete(m);   // チャンクは ON DELETE CASCADE
+        materials.delete(m);
+        materials.flush();
+        // 中身はほかの学習者も使っていることがある。最後の 1 人が消したときだけ消す
+        if (m.getContentId() != null) contents.deleteIfUnused(m.getContentId());
         storage.delete(m.getStorageUri());
     }
 

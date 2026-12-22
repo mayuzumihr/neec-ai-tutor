@@ -21,12 +21,12 @@ public class ChunkRepository {
         this.jdbc = jdbc;
     }
 
-    public void insertAll(long materialId, String embeddingModel, List<NewChunk> chunks) {
+    public void insertAll(long contentId, String embeddingModel, List<NewChunk> chunks) {
         jdbc.batchUpdate("""
-                        INSERT INTO material_chunk (material_id, chunk_index, page_number, content, embedding, embedding_model)
+                        INSERT INTO material_chunk (content_id, chunk_index, page_number, content, embedding, embedding_model)
                         VALUES (?, ?, ?, ?, ?::vector, ?)
                         """, chunks, 100, (ps, c) -> {
-                    ps.setLong(1, materialId);
+                    ps.setLong(1, contentId);
                     ps.setInt(2, c.chunkIndex());
                     ps.setObject(3, c.pageNumber());
                     ps.setString(4, c.content());
@@ -35,21 +35,17 @@ public class ChunkRepository {
                 });
     }
 
-    public void deleteByMaterial(long materialId) {
-        jdbc.update("DELETE FROM material_chunk WHERE material_id = ?", materialId);
-    }
-
     /** チャンクの見出し（番号・ページ・冒頭）。単元構成を作るときに資料の全体像として渡す */
     public record ChunkHead(int chunkIndex, Integer pageNumber, String head) {
     }
 
-    public List<ChunkHead> heads(long materialId, int headChars) {
+    public List<ChunkHead> heads(long contentId, int headChars) {
         return jdbc.query("""
                         SELECT chunk_index, page_number, left(content, ?) FROM material_chunk
-                        WHERE material_id = ? ORDER BY chunk_index
+                        WHERE content_id = ? ORDER BY chunk_index
                         """,
                 (rs, i) -> new ChunkHead(rs.getInt(1), (Integer) rs.getObject(2), rs.getString(3)),
-                headChars, materialId);
+                headChars, contentId);
     }
 
     /** 検索できる資料があるか（無ければ埋め込みの呼び出しを省く） */
@@ -63,9 +59,9 @@ public class ChunkRepository {
                                       float[] query, int limit) {
         String v = toVectorLiteral(query);
         return jdbc.query("""
-                        SELECT c.id, c.material_id, m.filename, c.page_number, c.content,
+                        SELECT c.id, m.id, m.filename, c.page_number, c.content,
                                1 - (c.embedding <=> ?::vector) AS score
-                        FROM material_chunk c JOIN material m ON m.id = c.material_id
+                        FROM material_chunk c JOIN material m ON m.content_id = c.content_id
                         WHERE m.user_id = ? AND m.status = 'READY' AND m.id = ?
                           AND (?::int IS NULL OR c.chunk_index BETWEEN ?::int AND ?::int)
                         ORDER BY c.embedding <=> ?::vector
@@ -80,9 +76,9 @@ public class ChunkRepository {
     public List<Hit> search(long userId, float[] query, int limit) {
         String v = toVectorLiteral(query);
         return jdbc.query("""
-                        SELECT c.id, c.material_id, m.filename, c.page_number, c.content,
+                        SELECT c.id, m.id, m.filename, c.page_number, c.content,
                                1 - (c.embedding <=> ?::vector) AS score
-                        FROM material_chunk c JOIN material m ON m.id = c.material_id
+                        FROM material_chunk c JOIN material m ON m.content_id = c.content_id
                         WHERE m.user_id = ? AND m.status = 'READY'
                         ORDER BY c.embedding <=> ?::vector
                         LIMIT ?

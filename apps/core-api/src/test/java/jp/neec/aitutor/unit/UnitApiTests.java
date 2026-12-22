@@ -83,10 +83,13 @@ class UnitApiTests {
 
     /** 2 ページの PDF（1 ページ = 1 チャンク）を取り込み、資料 ID を返す */
     private long uploadTwoPagePdf(OidcLoginRequestPostProcessor who) throws Exception {
-        byte[] pdf = jp.neec.aitutor.material.MaterialApiTestsSupport.twoPagePdf(
-                "Chapter one: variables and types " + UUID.randomUUID(), "Chapter two: loops and conditions");
+        return upload(who, "book.pdf", jp.neec.aitutor.material.MaterialApiTestsSupport.twoPagePdf(
+                "Chapter one: variables and types " + UUID.randomUUID(), "Chapter two: loops and conditions"));
+    }
+
+    private long upload(OidcLoginRequestPostProcessor who, String filename, byte[] pdf) throws Exception {
         String body = mvc.perform(multipart("/api/materials")
-                        .file(new MockMultipartFile("file", "book.pdf", "application/pdf", pdf))
+                        .file(new MockMultipartFile("file", filename, "application/pdf", pdf))
                         .with(who).with(csrf()))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
@@ -121,6 +124,65 @@ class UnitApiTests {
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].pageFrom").value(1))
                 .andExpect(jsonPath("$[0].pageTo").value(2));
+    }
+
+    private static UnitPlanner.Result plan(String title) {
+        return new UnitPlanner.Result(List.of(new UnitPlanner.PlannedUnit(title, "概要", List.of("説明できる"), 0, 1)), "test-model");
+    }
+
+    private void generate(OidcLoginRequestPostProcessor who, long id, String title) throws Exception {
+        mvc.perform(post("/api/materials/{id}/units", id).with(who).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].materialId").value(id))
+                .andExpect(jsonPath("$[0].title").value(title));
+    }
+
+    @Test
+    void firstUnitsAreSharedForTheSameFileButRegeneratingIsPrivate() throws Exception {
+        byte[] pdf = jp.neec.aitutor.material.MaterialApiTestsSupport.twoPagePdf("Shared " + UUID.randomUUID(), "Second page");
+        long a = upload(alice, "book.pdf", pdf);
+        long b = upload(bob, "book.pdf", pdf);
+
+        when(planner.plan(anyString(), anyList())).thenReturn(plan("最初の構成"));
+        generate(alice, a, "最初の構成");
+        generate(bob, b, "最初の構成");
+        org.mockito.Mockito.verify(planner, org.mockito.Mockito.times(1)).plan(any(), any());
+
+        // 作り直しは自分の分だけ
+        when(planner.plan(anyString(), anyList())).thenReturn(plan("作り直し"));
+        generate(bob, b, "作り直し");
+        mvc.perform(get("/api/materials/{id}/units", a).with(alice)).andExpect(jsonPath("$[0].title").value("最初の構成"));
+    }
+
+    @Test
+    void unitsAreNotSharedWhenTheFilenameDiffers() throws Exception {
+        byte[] pdf = jp.neec.aitutor.material.MaterialApiTestsSupport.twoPagePdf("Named " + UUID.randomUUID(), "Second page");
+        long a = upload(alice, "alice-private-name.pdf", pdf);
+        long b = upload(bob, "book.pdf", pdf);
+        when(planner.plan(anyString(), anyList())).thenAnswer(i -> plan("題名 " + i.getArgument(0)));
+        generate(alice, a, "題名 alice-private-name.pdf");
+        generate(bob, b, "題名 book.pdf");
+    }
+
+    @Test
+    void simultaneousFirstGenerationCallsTheModelOnce() throws Exception {
+        byte[] pdf = jp.neec.aitutor.material.MaterialApiTestsSupport.twoPagePdf("Class " + UUID.randomUUID(), "Second page");
+        when(planner.plan(anyString(), anyList())).thenAnswer(i -> {
+            Thread.sleep(1200);
+            return plan("共用");
+        });
+        record Student(OidcLoginRequestPostProcessor who, long id) { }
+        List<Student> students = new java.util.ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            var who = login("s" + i);
+            students.add(new Student(who, upload(who, "book.pdf", pdf)));
+        }
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(10)) {
+            for (var f : pool.invokeAll(students.stream().map(s -> (java.util.concurrent.Callable<Void>) () -> {
+                generate(s.who(), s.id(), "共用");
+                return null;
+            }).toList())) f.get();
+        }
+        org.mockito.Mockito.verify(planner, org.mockito.Mockito.times(1)).plan(any(), any());
     }
 
     @Test

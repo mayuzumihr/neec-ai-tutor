@@ -39,6 +39,10 @@ public class Material {
     @Column(columnDefinition = "text")
     private String error;
 
+    /** 共用する中身（material_content）。取り込みが終わるまで null */
+    @Column(name = "content_id")
+    private Long contentId;
+
     @Column(name = "page_count")
     private Integer pageCount;
 
@@ -63,7 +67,8 @@ public class Material {
         this.storageUri = storageUri;
     }
 
-    void markReady(Integer pageCount, int chunkCount) {
+    void markReady(Long contentId, Integer pageCount, int chunkCount) {
+        this.contentId = contentId;
         this.status = Status.READY;
         this.error = null;
         this.pageCount = pageCount;
@@ -93,6 +98,7 @@ public class Material {
     public String getStorageUri() { return storageUri; }
     public Status getStatus() { return status; }
     public String getError() { return error; }
+    public Long getContentId() { return contentId; }
     public Integer getPageCount() { return pageCount; }
     public Integer getChunkCount() { return chunkCount; }
     public Instant getCreatedAt() { return createdAt; }

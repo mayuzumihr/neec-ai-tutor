@@ -207,15 +207,74 @@ class MaterialApiTests {
         mvc.perform(delete("/api/materials/{id}", id).with(bob).with(csrf())).andExpect(status().isNotFound());
     }
 
+    private static long id(String body) {
+        return ((Number) JsonPath.read(body, "$.id")).longValue();
+    }
+
+    @Test
+    void sameFileOfAnotherUserIsProcessedOnceButListedSeparately() throws Exception {
+        String word = "shared" + UUID.randomUUID().toString().replace("-", "");
+        byte[] content = ("photosynthesis lecture " + word).getBytes(StandardCharsets.UTF_8);
+        long a = id(upload(alice, "alice-name.txt", "text/plain", content));
+        String bobs = upload(bob, "bob-name.txt", "text/plain", content);
+        long b = id(bobs);
+
+        assertThat(b).isNotEqualTo(a);
+        assertThat((String) JsonPath.read(bobs, "$.status")).isEqualTo("READY");
+        assertThat((String) JsonPath.read(bobs, "$.filename")).isEqualTo("bob-name.txt");
+        org.mockito.Mockito.verify(embedder, org.mockito.Mockito.times(1)).embedDocuments(anyList());
+
+        // 検索は自分の登録だけを、自分の付けた名前で返す
+        mvc.perform(get("/api/materials/search").param("q", word).with(bob))
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].materialId").value(b))
+                .andExpect(jsonPath("$[0].filename").value("bob-name.txt"));
+
+        // 1 人が消しても、もう 1 人は使い続けられる
+        mvc.perform(delete("/api/materials/{id}", a).with(alice).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(get("/api/materials/search").param("q", word).with(alice)).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/api/materials/search").param("q", word).with(bob)).andExpect(jsonPath("$[0].materialId").value(b));
+    }
+
+    @Test
+    void simultaneousUploadsOfTheSameFileAreProcessedOnce() throws Exception {
+        org.mockito.Mockito.doAnswer(i -> {
+            Thread.sleep(1200);
+            return ((List<String>) i.getArgument(0)).stream().map(MaterialApiTests::fakeEmbedding).toList();
+        }).when(embedder).embedDocuments(anyList());
+        byte[] content = ("whole class " + UUID.randomUUID()).getBytes(StandardCharsets.UTF_8);
+        var students = java.util.stream.IntStream.range(0, 12).mapToObj(i -> login("s" + i)).toList();
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(12)) {
+            var results = pool.invokeAll(students.stream()
+                    .map(s -> (java.util.concurrent.Callable<String>) () -> upload(s, "class.txt", "text/plain", content)).toList());
+            for (var r : results) assertThat((String) JsonPath.read(r.get(), "$.status")).isEqualTo("READY");
+        }
+        org.mockito.Mockito.verify(embedder, org.mockito.Mockito.times(1)).embedDocuments(anyList());
+    }
+
+    @Test
+    void abandonedProcessingIsTakenOver() throws Exception {
+        byte[] content = ("abandoned " + UUID.randomUUID()).getBytes(StandardCharsets.UTF_8);
+        jdbc.update("""
+                INSERT INTO material_content (sha256, recipe, status, claim, claimed_at)
+                VALUES (?, 'v1|text|fake-embedding', 'PROCESSING', gen_random_uuid(), now() - interval '10 minutes')
+                """, MaterialIngestionService.sha256(content));
+        assertThat((String) JsonPath.read(upload(alice, "x.txt", "text/plain", content), "$.status")).isEqualTo("READY");
+    }
+
     @Test
     void deleteRemovesChunksAndFile() throws Exception {
         String body = upload(alice, "del.txt", "text/plain",
                 ("to be deleted " + UUID.randomUUID()).getBytes(StandardCharsets.UTF_8));
         long id = ((Number) JsonPath.read(body, "$.id")).longValue();
 
+        Long contentId = jdbc.queryForObject("SELECT content_id FROM material WHERE id = ?", Long.class, id);
+
         mvc.perform(delete("/api/materials/{id}", id).with(alice).with(csrf())).andExpect(status().isNoContent());
 
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM material_chunk WHERE material_id = ?", Long.class, id))
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM material_content WHERE id = ?", Long.class, contentId))
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM material_chunk WHERE content_id = ?", Long.class, contentId))
                 .isZero();
         try (var files = Files.walk(storageDir)) {
             assertThat(files.filter(Files::isRegularFile)).noneMatch(p -> p.getFileName().toString().equals("del.txt"));

@@ -38,7 +38,7 @@ public class TextExtractor {
         return new Extracted(nonBlank(new TikaDocumentReader(resource).get()), null);
     }
 
-    private static boolean isPdf(String filename, String contentType) {
+    static boolean isPdf(String filename, String contentType) {
         return "application/pdf".equalsIgnoreCase(contentType)
                 || (filename != null && filename.toLowerCase(Locale.ROOT).endsWith(".pdf"));
     }
