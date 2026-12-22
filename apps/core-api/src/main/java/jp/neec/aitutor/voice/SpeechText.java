@@ -23,6 +23,17 @@ public final class SpeechText {
     private static final Pattern EMPHASIS = Pattern.compile("(\\*\\*|__|\\*|~~)");
     private static final Pattern TABLE_RULE = Pattern.compile("(?m)^\\s*\\|?\\s*:?-{3,}.*$");
 
+    /**
+     * Chirp3-HD が読み間違えた語の読み替え（実際の音声で確かめたものだけを足す）。画面の表示は変わらない。
+     * 「値」は単独なら「あたい」、「戻り値」「初期値」「デフォルト値」のような複合語なら「ち」なので、前後を見る
+     */
+    private static final java.util.Map<Pattern, String> READINGS = java.util.Map.of(
+            Pattern.compile("(?<!\\p{IsHan})一行"), "いちぎょう", // いっこう
+            Pattern.compile("(?<![\\p{IsHan}\\p{IsKatakana}ーA-Za-z0-9]|戻り|返り)値(?!\\p{IsHan})"), "あたい", // ち
+            Pattern.compile("(?<!\\p{IsHan})空の(?=配列|リスト|文字列|辞書|集合|行|列|値|オブジェクト|ファイル|テーブル|タプル|状態)"), "からの", // くうの
+            Pattern.compile("(?<![A-Za-z_])WHERE(?![A-Za-z_])"), "ウェア", // ホエア
+            Pattern.compile("!==?"), " ノットイコール ");
+
     public static String forSpeech(String markdown) {
         if (markdown == null) return "";
         String s = CODE_BLOCK.matcher(markdown).replaceAll(CODE_PLACEHOLDER);
@@ -45,6 +56,7 @@ public final class SpeechText {
         s = EMPHASIS.matcher(s).replaceAll("");
         s = s.replace('|', '、');
         for (int i = 0; i < codes.size(); i++) s = s.replace("\u0000" + i + "\u0000", codes.get(i));
+        for (var r : READINGS.entrySet()) s = r.getKey().matcher(s).replaceAll(r.getValue());
         return s.replaceAll("\\s+", " ").strip();
     }
 }

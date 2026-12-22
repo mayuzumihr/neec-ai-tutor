@@ -33,6 +33,16 @@ class SpeechTextTests {
     }
 
     @Test
+    void misreadWordsAreReplacedOnlyWhereTheReadingDiffers() {
+        assertThat(SpeechText.forSpeech("一行ずつ値を返します。空の配列の値です。"))
+                .isEqualTo("いちぎょうずつあたいを返します。からの配列のあたいです。");
+        assertThat(SpeechText.forSpeech("`WHERE` 句で a != b を調べます。")).isEqualTo("ウェア 句で a ノットイコール b を調べます。");
+        for (String same : new String[] {"戻り値と返り値", "初期値と数値", "デフォルト値", "NULL値", "値段と価値", "青空の列", "十一行", "NOWHERE"}) {
+            assertThat(SpeechText.forSpeech(same)).isEqualTo(same);
+        }
+    }
+
+    @Test
     void citationOnlyBecomesEmpty() {
         assertThat(SpeechText.forSpeech(" [1][2] ")).isEmpty();
     }

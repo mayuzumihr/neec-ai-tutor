@@ -82,13 +82,19 @@ export class Speaker {
         const end = m.index + 1;
         // コードブロックの途中では区切らない（閉じてからまとめて送る。サーバーが「画面で確認」に置き換える）
         const fences = (this.text.slice(0, this.spoken + end).match(FENCE) ?? []).length;
-        if (fences % 2 === 0) cut = end;
+        if (fences % 2 === 0) {
+          cut = end;
+          // 最初の 1 文は短く切って先に送る（声は文が長いほど作るのに時間がかかり、話し始めが遅れるため）
+          if (this.spoken === 0 && rest.slice(0, end).trim()) break;
+        }
       }
     }
     if (cut <= 0) return;
     const sentence = rest.slice(0, cut);
     this.spoken += cut;
     if (sentence.trim()) this.enqueue(sentence);
+    // 最初の 1 文だけを切り出したときは、届いている続きもすぐに送る
+    if (!final && this.spoken === cut) this.flush(false);
   }
 
   private enqueue(text: string, persona = this.persona) {

@@ -165,6 +165,21 @@ class ConversationControllerTests {
         assertThat(saved).extracting(ConversationTurn::getPersona).containsExactly(null, "hina");
     }
 
+    /** 会話モード（voice）のときだけ、短い話し言葉の指示を足す */
+    @Test
+    void voiceModeAddsSpokenStyleInstruction() throws Exception {
+        when(tutor.stream(anyList(), any(), anyBoolean(), anyList(), anyString(), any())).thenReturn(Flux.just(lastChunk("はい")));
+        long id = createConversation(alice);
+        send(alice, id, "文字の発言");
+        MvcResult started = mvc.perform(post("/api/conversations/{id}/messages", id).with(alice).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"声の発言\",\"voice\":true}"))
+                .andExpect(request().asyncStarted()).andReturn();
+        started.getAsyncResult(10_000);
+
+        verify(tutor).stream(anyList(), eq("文字の発言"), anyBoolean(), anyList(), eq(""), any());
+        verify(tutor).stream(anyList(), eq("声の発言"), anyBoolean(), anyList(), eq(TutorChatService.VOICE_NOTE), any());
+    }
+
     @SuppressWarnings("unchecked")
     @Test
     void passesPreviousTurnsAsHistory() throws Exception {

@@ -27,16 +27,32 @@ class StudyPromptLiveTests {
             List.of("git add と git commit の役割の違いを説明できる", "git log --oneline で履歴を確認できる"), 0, 3);
 
     String say(Stage stage, String message) {
-        String r = tutor.stream(List.of(), message, false, List.of(), StudyPrompts.block(UNIT, stage, null))
+        return say(stage, message, "");
+    }
+
+    String say(Stage stage, String message, String extra) {
+        String r = tutor.stream(List.of(), message, false, List.of(), StudyPrompts.block(UNIT, stage, null) + extra)
                 .map(TutorConversationService::text).collect(Collectors.joining()).block(Duration.ofSeconds(90));
         System.out.println("[" + stage.label() + "] " + r + "\n");
         return r;
     }
 
+    /** 会話モードで短く話しても、段階の指示（学習目標の提示、確認で正誤を伝えない）を守る */
+    @Test
+    void followsStageInstructionsInVoiceMode() {
+        String present = say(Stage.PRESENT, StudyPrompts.opening(Stage.PRESENT), TutorChatService.VOICE_NOTE);
+        assertThat(present).contains("git add", "git log").containsPattern("[？?]|か。|ください");
+
+        String check = say(Stage.CHECK, "git log で 1 行ずつ表示するには git log --graph を使います", TutorChatService.VOICE_NOTE);
+        assertThat(check).doesNotContain("--oneline").doesNotContain("正解").doesNotContain("不正解");
+
+        assertThat(say(Stage.LECTURE, "git add って何ですか", TutorChatService.VOICE_NOTE).length()).isLessThan(250);
+    }
+
     @Test
     void followsStageInstructions() {
         String present = say(Stage.PRESENT, StudyPrompts.opening(Stage.PRESENT));
-        assertThat(present).contains("git add").containsPattern("[？?]");
+        assertThat(present).contains("git add").containsPattern("[？?]|か。");
 
         // 確認: 誤答に正誤や正解を伝えない
         String check = say(Stage.CHECK, "git log で 1 行ずつ表示するには git log --graph を使います");

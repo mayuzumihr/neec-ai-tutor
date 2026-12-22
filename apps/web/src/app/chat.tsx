@@ -373,7 +373,7 @@ export default function Chat() {
       setTurns([]);
       await loadStudy(c);
       setBusyNote(null);
-      await streamTurn(c.id, `/api/conversations/${c.id}/stage`, { stage: "PRESENT" }, false);
+      await streamTurn(c.id, `/api/conversations/${c.id}/stage`, { stage: "PRESENT", voice: convOn }, false);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -389,7 +389,7 @@ export default function Chat() {
     setError(null);
     setSending(true);
     try {
-      await streamTurn(currentId, `/api/conversations/${currentId}/stage`, { stage }, false);
+      await streamTurn(currentId, `/api/conversations/${currentId}/stage`, { stage, voice: convOn }, false);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -447,7 +447,7 @@ export default function Chat() {
         setCurrentId(id);
       }
 
-      await streamTurn(id, `/api/conversations/${id}/messages`, { content }, true);
+      await streamTurn(id, `/api/conversations/${id}/messages`, { content, voice: convOn }, true);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

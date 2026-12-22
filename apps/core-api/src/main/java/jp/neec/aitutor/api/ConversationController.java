@@ -63,7 +63,7 @@ public class ConversationController {
     @PostMapping(path = "/{id}/stage", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<ChatEvent>> openStage(@PathVariable Long id, @Valid @RequestBody StageRequest request,
                                                       @AuthenticationPrincipal OidcUser principal) {
-        return tutorConversation.openStage(id, userId(principal), request.stage())
+        return tutorConversation.openStage(id, userId(principal), request.stage(), Boolean.TRUE.equals(request.voice()))
                 .map(e -> ServerSentEvent.<ChatEvent>builder(e).event(eventName(e)).build());
     }
 
@@ -110,7 +110,8 @@ public class ConversationController {
     @PostMapping(path = "/{id}/messages", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<ChatEvent>> send(@PathVariable Long id, @Valid @RequestBody SendRequest request,
                                                  @AuthenticationPrincipal OidcUser principal) {
-        return tutorConversation.send(id, userId(principal), request.content().strip())
+        return tutorConversation.send(id, userId(principal), request.content().strip(),
+                        Boolean.TRUE.equals(request.voice()))
                 .map(e -> ServerSentEvent.<ChatEvent>builder(e).event(eventName(e)).build());
     }
 
@@ -129,10 +130,11 @@ public class ConversationController {
         return users.getByGoogleSub(principal.getSubject()).getId();
     }
 
-    public record SendRequest(@NotBlank @Size(max = 4000) String content) {
+    /** voice: 会話モード（声だけの会話）。省略なら false */
+    public record SendRequest(@NotBlank @Size(max = 4000) String content, Boolean voice) {
     }
 
-    public record StageRequest(@NotNull Stage stage) {
+    public record StageRequest(@NotNull Stage stage, Boolean voice) {
     }
 
     /** stage・unitTitle・objectives は単元の学習のときだけ（ただの会話は null） */

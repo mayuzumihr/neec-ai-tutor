@@ -81,8 +81,8 @@ public class TutorConversationService {
         }
     }
 
-    /** 所有者でない会話なら、分類・ストリーム開始前に 404 を投げる */
-    public Flux<ChatEvent> send(Long conversationId, Long userId, String content) {
+    /** 所有者でない会話なら、分類・ストリーム開始前に 404 を投げる。voice: 会話モード（声だけの会話）なら短い話し言葉で返す */
+    public Flux<ChatEvent> send(Long conversationId, Long userId, String content, boolean voice) {
         Conversation conversation = conversations.get(conversationId, userId);
         List<ConversationTurn> history = conversations.recentHistory(conversationId, userId);
         // 資料の検索は分類と並行して行う。単元の学習中は単元の資料から探す
@@ -106,14 +106,14 @@ public class TutorConversationService {
         }
         List<ChunkRepository.Hit> hits = retrieval.join();
         return reply(conversationId, Flux.just(new ChatEvent.UserTurn(userTurn.getId())), history, content, nudge,
-                hits, studyBlock(conversation, conversation.getStage()), users.personaOf(userId));
+                hits, instructions(conversation, conversation.getStage(), voice), users.personaOf(userId));
     }
 
     /**
      * 単元の学習の段階を始める。先生が最初に話す（学習者の発話は保存しない）。
      * 進めるのは次の段階へだけ。今の段階を始め直せるのは、まだ発話がないとき（学習の開始直後）だけ
      */
-    public Flux<ChatEvent> openStage(Long conversationId, Long userId, Stage target) {
+    public Flux<ChatEvent> openStage(Long conversationId, Long userId, Stage target, boolean voice) {
         Conversation conversation = conversations.get(conversationId, userId);
         if (!conversation.isStudy()) throw new ResponseStatusException(HttpStatus.CONFLICT, "単元の学習ではありません");
         Stage current = conversation.getStage();
@@ -126,7 +126,13 @@ public class TutorConversationService {
         List<ConversationTurn> history = conversations.recentHistory(conversationId, userId);
         List<ChunkRepository.Hit> hits = retriever.retrieveForUnit(userId, conversation.getUnitSnapshot(), history, null);
         return reply(conversationId, Flux.just(new ChatEvent.StageChanged(target)), history,
-                StudyPrompts.opening(target), false, hits, studyBlock(conversation, target), users.personaOf(userId));
+                StudyPrompts.opening(target), false, hits, instructions(conversation, target, voice),
+                users.personaOf(userId));
+    }
+
+    /** 単元の学習の指示と、会話モードの話し方の指示 */
+    private String instructions(Conversation conversation, Stage stage, boolean voice) {
+        return studyBlock(conversation, stage) + (voice ? TutorChatService.VOICE_NOTE : "");
     }
 
     private String studyBlock(Conversation conversation, Stage stage) {

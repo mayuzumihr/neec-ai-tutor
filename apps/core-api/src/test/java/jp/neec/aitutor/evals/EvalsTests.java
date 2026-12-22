@@ -39,6 +39,7 @@ import org.springframework.boot.test.context.SpringBootTest;
  * RUN_EVALS=true ./mvnw test -Dtest=EvalsTests#intentClassify        # 発話分類だけ
  * RUN_EVALS=true ./mvnw test -Dtest=EvalsTests#tutorReply            # 先生の返答だけ
  * EVAL_PERSONA=hina RUN_EVALS=true ./mvnw test -Dtest=EvalsTests#tutorReply  # 先生（口調）を指定（既定は Personas.DEFAULT）
+ * EVAL_VOICE=true RUN_EVALS=true ./mvnw test -Dtest=EvalsTests#tutorReply    # 会話モード（短い話し言葉）の返答
  * RUN_EVALS=true ./mvnw test -Dtest=EvalsTests#grading              # 採点だけ
  * </pre>
  * 結果は evals/results/ に JSON で保存し、前回の結果と比べて合否が変わったケースを表示する。
@@ -128,7 +129,10 @@ class EvalsTests {
         TutorReplyJudge judge = new TutorReplyJudge(router, clock);
         Persona persona = Personas.orDefault(System.getenv("EVAL_PERSONA"));
         // 既定の先生は従来どおり tutor-reply と比べる。ほかの先生は先生ごとに比べる
-        String suiteName = persona == Personas.DEFAULT ? "tutor-reply" : "tutor-reply@" + persona.id();
+        boolean voice = "true".equals(System.getenv("EVAL_VOICE"));
+        String extra = voice ? TutorChatService.VOICE_NOTE : "";
+        String suiteName = (persona == Personas.DEFAULT ? "tutor-reply" : "tutor-reply@" + persona.id())
+                + (voice ? "@voice" : "");
 
         List<Map<String, Object>> results = EvalSupport.runParallel(EvalSupport.cases(suite), 3, c -> {
             Object rawHistory = c.get("history");
@@ -137,7 +141,7 @@ class EvalsTests {
             boolean nudge = Boolean.TRUE.equals(c.get("nudge"));
             List<String> caseCriteria = (List<String>) c.get("criteria");
 
-            String reply = tutor.stream(history.stream().map(EvalsTests::turn).toList(), learner, nudge, List.of(), "",
+            String reply = tutor.stream(history.stream().map(EvalsTests::turn).toList(), learner, nudge, List.of(), extra,
                             persona)
                     .map(TutorConversationService::text)
                     .collect(Collectors.joining())
@@ -172,10 +176,11 @@ class EvalsTests {
         long passed = results.stream().filter(r -> (Boolean) r.get("pass")).count();
         double passRate = (double) passed / total;
         double minPassRate = ((Number) criteria.getOrDefault("min_pass_rate", 0.8)).doubleValue();
-        String summary = "合格 %d/%d (%.0f%%)".formatted(passed, total, passRate * 100);
+        String summary = "合格 %d/%d (%.0f%%)、返答は平均 %.0f 字".formatted(passed, total, passRate * 100,
+                results.stream().mapToInt(r -> ((String) r.get("reply")).length()).average().orElse(0));
 
         Map<String, Object> out = header(suiteName, LlmPurpose.TUTOR_CHAT,
-                TutorChatService.SYSTEM_PROMPT + persona.tone() + TutorChatService.DATE_NOTE + ChitchatGuard.NUDGE_INSTRUCTION);
+                TutorChatService.SYSTEM_PROMPT + persona.tone() + TutorChatService.DATE_NOTE + extra + ChitchatGuard.NUDGE_INSTRUCTION);
         out.put("persona", persona.id());
         out.put("judge_model", router.tierSettings(router.tierFor(LlmPurpose.GRADING)).model());
         out.put("judge_prompt_sha256", EvalSupport.sha256Short(TutorReplyJudge.SYSTEM_PROMPT));
