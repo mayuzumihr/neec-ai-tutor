@@ -60,8 +60,9 @@ spring:
 # thinking-level は Gemini の思考量（MINIMAL/LOW/MEDIUM/HIGH、空ならモデルの既定）。思考トークンは出力として課金される
 tutor:
   voice:
-    # 先生の声・話す速さは先生（persona/Personas）ごとに決める
-    # 音量（dB）。Chirp3-HD はそのままだとピークが振り切れて音割れする
+    # 先生の声は先生（persona/Personas）ごとに決める
+    tts-model: ${AI_MODEL_TTS:gemini-3.8-flash-lite-tts}
+    # 音量（dB）。モデルの音はピークが上限まで使われているので下げる
     tts-volume-gain-db: ${TTS_VOLUME_GAIN_DB:-4}
   auth:
     # 利用できる Google Workspace のドメイン。このドメインのアカウントだけがログインできる（空なら制限しない）

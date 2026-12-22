@@ -6,6 +6,9 @@ const BACKDROPS: Record<string, string> = {
   aoi: "from-sky-100 via-blue-50 to-indigo-100",
   hina: "from-amber-100 via-orange-50 to-rose-100",
   shizuku: "from-emerald-50 via-teal-50 to-sky-100",
+  ren: "from-slate-200 via-slate-50 to-blue-100",
+  sota: "from-lime-100 via-yellow-50 to-sky-100",
+  itsuki: "from-violet-100 via-stone-50 to-amber-50",
 };
 
 /**

@@ -2,32 +2,38 @@ package jp.neec.aitutor.voice;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import jp.neec.aitutor.persona.Persona;
+import jp.neec.aitutor.persona.Personas;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
-/** 実際の Cloud Text-to-Speech で WAV が返り、音割れしないか（課金あり、ごく少額）。RUN_LLM_TESTS=true のときだけ */
+/** 実際の読み上げモデルで、全員の声が音割れせずに返るか（課金あり、ごく少額）。RUN_LLM_TESTS=true のときだけ */
 @EnabledIfEnvironmentVariable(named = "RUN_LLM_TESTS", matches = "true")
 class SpeechSynthesizerLiveTests {
 
     @Test
-    void synthesizesJapaneseWavWithoutClippingAndCaches() {
-        SpeechSynthesizer s = new SpeechSynthesizer(-4);
-        try {
+    void everyPersonaSpeaksAndSecondTimeIsCached() throws Exception {
+        String project = System.getenv().getOrDefault("GOOGLE_CLOUD_PROJECT", "neec-ai-tutor-proto-aa");
+        SpeechSynthesizer s = new SpeechSynthesizer(project, "gemini-3.8-flash-lite-tts", -4);
+        String text = "いい質問ですね。今日はリスト内包表記を学びましょう。";
+        for (Persona p : Personas.ALL) {
             long t = System.nanoTime();
-            byte[] wav = s.synthesize("こんにちは。今日はリスト内包表記を学びましょう。", "ja-JP-Chirp3-HD-Kore", 1.1);
-            long first = (System.nanoTime() - t) / 1_000_000;
+            long first;
+            int chunks = 0;
+            try (var speech = s.open(text, p.voice())) {
+                first = (System.nanoTime() - t) / 1_000_000;
+                while (speech.next() != null) chunks++;
+            }
+            long total = (System.nanoTime() - t) / 1_000_000;
             t = System.nanoTime();
-            byte[] again = s.synthesize("こんにちは。今日はリスト内包表記を学びましょう。", "ja-JP-Chirp3-HD-Kore", 1.1);
+            WavAudio wav = WavAudio.parse(s.synthesize(text, p.voice()));
             long cached = (System.nanoTime() - t) / 1_000_000;
-            System.out.printf("bytes=%d first=%dms cached=%dms%n", wav.length, first, cached);
-            assertThat(wav.length).isGreaterThan(5_000);
-            WavAudio info = WavAudio.parse(wav);
-            System.out.printf("rate=%d seconds=%.2f peak=%.3f%n", info.sampleRate(), info.seconds(), info.peak());
-            assertThat(info.sampleRate()).isEqualTo(24000);
-            assertThat(info.peak()).isLessThan(0.97); // 振り切れていない
-            assertThat(again).isSameAs(wav);
-        } finally {
-            s.close();
+            System.out.printf("%s 最初 %dms 全部 %dms（%d 個） 2 回目 %dms %.1f 秒 ピーク %.2f%n",
+                    p.id(), first, total, chunks, cached, wav.seconds(), wav.peak());
+            assertThat(wav.sampleRate()).isEqualTo(24000);
+            assertThat(wav.seconds()).isBetween(2.0, 12.0);
+            assertThat(wav.peak()).isLessThan(0.7);
+            assertThat(cached).isLessThan(100);
         }
     }
 }

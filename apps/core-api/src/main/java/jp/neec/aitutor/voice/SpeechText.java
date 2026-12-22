@@ -24,7 +24,7 @@ public final class SpeechText {
     private static final Pattern TABLE_RULE = Pattern.compile("(?m)^\\s*\\|?\\s*:?-{3,}.*$");
 
     /**
-     * Chirp3-HD が読み間違えた語の読み替え（実際の音声で確かめたものだけを足す）。画面の表示は変わらない。
+     * 読み上げモデルが読み間違えた語の読み替え（実際の音声で確かめたものだけを足す）。画面の表示は変わらない。
      * 「値」は単独なら「あたい」、「戻り値」「初期値」「デフォルト値」のような複合語なら「ち」なので、前後を見る
      */
     private static final java.util.Map<Pattern, String> READINGS = java.util.Map.of(

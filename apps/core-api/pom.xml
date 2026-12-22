@@ -54,10 +54,11 @@
 			<groupId>com.google.cloud</groupId>
 			<artifactId>google-cloud-storage</artifactId>
 		</dependency>
-		<!-- 先生の返答の読み上げ（Cloud Text-to-Speech） -->
+		<!-- 書き起こしのテストで学習者役の声を作る（Cloud Text-to-Speech） -->
 		<dependency>
 			<groupId>com.google.cloud</groupId>
 			<artifactId>google-cloud-texttospeech</artifactId>
+			<scope>test</scope>
 		</dependency>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>

@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 /** 先生の返答の読み上げ。web は返答を文ごとに区切って送り、届いた順に再生する */
 @RestController
@@ -82,21 +83,60 @@ public class VoiceController {
      */
     @PostMapping("/speech")
     public ResponseEntity<byte[]> speech(@Valid @RequestBody SpeechRequest request) {
-        Persona persona = request.persona() == null ? Personas.DEFAULT : Personas.find(request.persona())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "先生が見つかりません"));
-        String text = SpeechText.forSpeech(request.text());
+        Persona persona = persona(request);
+        String text = textOf(request);
         if (text.isEmpty()) return ResponseEntity.noContent().build();
-        if (text.length() > SpeechText.MAX_CHARS) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "読み上げは 1 回 " + SpeechText.MAX_CHARS + " 字までです");
-        }
         try {
             return ResponseEntity.ok().contentType(MediaType.parseMediaType("audio/wav"))
                     .cacheControl(CacheControl.noStore())
-                    .body(synthesizer.synthesize(text, persona.voice(), persona.speakingRate()));
-        } catch (RuntimeException e) {
-            log.warn("speech synthesis failed: voice={} chars={}", persona.voice(), text.length(), e);
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "読み上げに失敗しました");
+                    .body(synthesizer.synthesize(text, persona.voice()));
+        } catch (IOException | RuntimeException e) {
+            throw failed(persona, text, e);
         }
+    }
+
+    /**
+     * 読み上げを、できた分から順に返す（ヘッダーなしの 16bit PCM、24kHz モノラル）。話し始めを早くするため。
+     * 最初の音が届くまでに失敗したら 502。途中で失敗したら、そこで本文が終わる
+     */
+    @PostMapping("/speech/stream")
+    public ResponseEntity<StreamingResponseBody> speechStream(@Valid @RequestBody SpeechRequest request) {
+        Persona persona = persona(request);
+        String text = textOf(request);
+        if (text.isEmpty()) return ResponseEntity.noContent().build();
+        SpeechSynthesizer.Speech speech;
+        try {
+            speech = synthesizer.open(text, persona.voice());
+        } catch (IOException | RuntimeException e) {
+            throw failed(persona, text, e);
+        }
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM).cacheControl(CacheControl.noStore())
+                .body(out -> {
+                    try (speech) {
+                        for (byte[] b = speech.next(); b != null; b = speech.next()) {
+                            out.write(b);
+                            out.flush();
+                        }
+                    }
+                });
+    }
+
+    private static Persona persona(SpeechRequest request) {
+        return request.persona() == null ? Personas.DEFAULT : Personas.find(request.persona())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "先生が見つかりません"));
+    }
+
+    private static String textOf(SpeechRequest request) {
+        String text = SpeechText.forSpeech(request.text());
+        if (text.length() > SpeechText.MAX_CHARS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "読み上げは 1 回 " + SpeechText.MAX_CHARS + " 字までです");
+        }
+        return text;
+    }
+
+    private static ResponseStatusException failed(Persona persona, String text, Exception e) {
+        log.warn("speech synthesis failed: voice={} chars={}", persona.voice(), text.length(), e);
+        return new ResponseStatusException(HttpStatus.BAD_GATEWAY, "読み上げに失敗しました");
     }
 
     public record SpeechRequest(@NotBlank @Size(max = 4000) String text, String persona) {

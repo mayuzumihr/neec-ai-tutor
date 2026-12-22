@@ -1,7 +1,9 @@
-// 先生の返答の読み上げ。ストリーミング中の返答を文の区切り（。！？ 改行）ごとに /api/voice/speech へ送り、
-// 届いた音声を順に再生する。再生中の音量（0〜1）を onLevel で知らせる（口パク用）。
+// 先生の返答の読み上げ。ストリーミング中の返答を文の区切り（。！？ 改行）ごとに /api/voice/speech/stream へ送り、
+// 届いた分から順に再生する（16bit PCM、24kHz モノラル）。
 import { apiFetch } from "./api";
 
+const RATE = 24000;
+const LEAD_SEC = 0.08; // 最初の音の前に置く余裕（途切れを防ぐ）
 const FENCE = /```/g;
 const BOUNDARY = /[。！？!?\n]/g;
 
@@ -9,14 +11,14 @@ export class Speaker {
   enabled = false;
   /** 声を決める先生の id（null なら既定の先生） */
   persona: string | null = null;
-  onLevel: (level: number) => void = () => {};
   onSpeakingChange: (speaking: boolean) => void = () => {};
 
   private ctx: AudioContext | null = null;
-  private analyser: AnalyserNode | null = null;
-  private queue: Promise<Blob | null>[] = [];
+  private queue: Promise<ReadableStream<Uint8Array> | null>[] = [];
   private playing = false;
-  private current: HTMLAudioElement | null = null;
+  private sources = new Set<AudioBufferSourceNode>();
+  private nextAt = 0;
+  private abort = new AbortController();
   private generation = 0;
   private text = "";
   private spoken = 0;
@@ -24,12 +26,8 @@ export class Speaker {
 
   /** ブラウザの自動再生の制限を外す。クリックなど利用者の操作の中で呼ぶ */
   unlock() {
-    if (!this.ctx) {
-      this.ctx = new AudioContext();
-      this.analyser = this.ctx.createAnalyser();
-      this.analyser.fftSize = 512;
-      this.analyser.connect(this.ctx.destination);
-    }
+    // 断片ごとに変換すると継ぎ目で雑音が出るので、音声と同じ周波数で動かす
+    this.ctx ??= new AudioContext({ sampleRate: RATE });
     void this.ctx.resume();
   }
 
@@ -68,8 +66,11 @@ export class Speaker {
   stop() {
     this.generation++;
     this.queue = [];
-    this.current?.pause();
-    this.current = null;
+    this.abort.abort(); // 読まない分の生成も止める
+    this.abort = new AbortController();
+    for (const source of this.sources) source.stop();
+    this.sources.clear();
+    this.nextAt = 0;
     this.setPlaying(false);
   }
 
@@ -99,14 +100,15 @@ export class Speaker {
 
   private enqueue(text: string, persona = this.persona) {
     const generation = this.generation;
-    // 取得は先に始めておき、再生は届いた順に行う
+    // 取得は先に始めておき、再生は送った順に行う
     this.queue.push(
-      apiFetch("/api/voice/speech", {
+      apiFetch("/api/voice/speech/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: text.slice(0, 4000), persona }),
+        signal: this.abort.signal,
       })
-        .then((r) => (r.ok && r.status !== 204 ? r.blob() : null))
+        .then((r) => (r.ok && r.status !== 204 ? r.body : null))
         .catch(() => null),
     );
     if (!this.playing) void this.playLoop(generation);
@@ -114,44 +116,63 @@ export class Speaker {
 
   private async playLoop(generation: number) {
     this.setPlaying(true);
-    while (this.queue.length > 0 && generation === this.generation) {
-      const blob = await this.queue.shift()!;
-      if (!blob || generation !== this.generation) continue;
-      await this.play(blob, generation);
+    let ended: Promise<void> = Promise.resolve();
+    while (generation === this.generation) {
+      if (this.queue.length === 0) {
+        // 予約した音が鳴り終わるまで「話している」とし、その間に続きが届けば読み続ける
+        await ended;
+        if (this.queue.length === 0) break;
+        continue;
+      }
+      const body = await this.queue.shift()!;
+      if (body && generation === this.generation) ended = (await this.play(body, generation)) ?? ended;
     }
     if (generation === this.generation) this.setPlaying(false);
   }
 
-  private play(blob: Blob, generation: number): Promise<void> {
-    return new Promise((resolve) => {
-      const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
-      this.current = audio;
-      if (this.ctx && this.analyser) this.ctx.createMediaElementSource(audio).connect(this.analyser);
-      const data = new Uint8Array(this.analyser?.fftSize ?? 0);
-      let raf = 0;
-      const meter = () => {
-        if (this.analyser) {
-          this.analyser.getByteTimeDomainData(data);
-          let sum = 0;
-          for (const v of data) sum += ((v - 128) / 128) ** 2;
-          this.onLevel(Math.min(1, Math.sqrt(sum / data.length) * 4));
-        }
-        raf = requestAnimationFrame(meter);
-      };
-      const done = () => {
-        cancelAnimationFrame(raf);
-        this.onLevel(0);
-        URL.revokeObjectURL(url);
-        resolve();
-      };
-      audio.onended = done;
-      audio.onerror = done;
-      audio.onpause = () => {
-        if (generation !== this.generation) done();
-      };
-      audio.play().then(meter, done);
-    });
+  /** 届いた分から順に、前の音のすぐ後ろへ予約する。最後の音が鳴り終わると解決する Promise を返す */
+  private async play(body: ReadableStream<Uint8Array>, generation: number): Promise<Promise<void> | null> {
+    const ctx = this.ctx;
+    if (!ctx) return null;
+    const reader = body.getReader();
+    let rest = new Uint8Array(0);
+    let ended: Promise<void> | null = null;
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done || generation !== this.generation) break;
+        // 1 サンプル（2 バイト）の途中で切れていたら、次の断片とつなぐ
+        const bytes = new Uint8Array(rest.length + value.length);
+        bytes.set(rest);
+        bytes.set(value, rest.length);
+        const samples = bytes.length >> 1;
+        rest = bytes.slice(samples * 2);
+        if (samples === 0) continue;
+        const view = new DataView(bytes.buffer);
+        const buffer = ctx.createBuffer(1, samples, RATE);
+        const channel = buffer.getChannelData(0);
+        for (let i = 0; i < samples; i++) channel[i] = view.getInt16(i * 2, true) / 32768;
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(ctx.destination);
+        // 間に合わなかったとき（最初の音・通信の遅れ）は、少し余裕を持って鳴らし直す
+        if (this.nextAt < ctx.currentTime + 0.02) this.nextAt = ctx.currentTime + LEAD_SEC;
+        source.start(this.nextAt);
+        this.nextAt += samples / RATE;
+        this.sources.add(source);
+        ended = new Promise((resolve) => {
+          source.onended = () => {
+            this.sources.delete(source);
+            resolve();
+          };
+        });
+      }
+    } catch {
+      // 途中で切れたら、届いた分だけ読む
+    } finally {
+      void reader.cancel().catch(() => {});
+    }
+    return ended;
   }
 
   private setPlaying(playing: boolean) {

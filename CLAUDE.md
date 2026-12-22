@@ -105,13 +105,13 @@ cd apps/web && npm run dev
 - 単元の学習: 会話に `stage`（PRESENT→LECTURE→EXERCISE→CHECK→DONE）と開始時の単元の写し `unit_snapshot`・`rubric_id` を持つ。段階は学習者のボタンで 1 つずつ進み（`POST /api/conversations/{id}/stage`、先生が先に話す。合図の文は保存しない）、DONE は評価でだけ進む。段階ごとの指示は `tutor/StudyPrompts`。発話には `conversation_turn.stage` を残す
 - 評価: ルーブリックは学習開始時に確定（`RubricService.ensure`。学習目標が同じなら最新版を使い回す）。採点は `Grader`（用途 GRADING、既定 PREMIUM）。根拠はこの会話の学習者の発言だけで、根拠のない到達度は捨てて「評価なし」にする（`Grader.sanitize`）。相談はフィードバックにだけ使い、使った相談の ID を `evaluation.feedback_turn_ids` に残す
 - 教員: `TeacherAccess` が `TEACHER_EMAILS` と Google の `email_verified` で判定（リクエストごと。DB に役割は持たない）。`/api/teacher/**` は SecurityConfig で教員以外 403。教員の API は相談（intent = CONSULTATION）の発言本文を返さない。CSV は BOM 付き UTF-8 で、= + - @ で始まるセルに ' を前置する
-- 読み上げ: web が返答を文の区切り（。！？ 改行。コードブロックの途中では区切らない）ごとに `POST /api/voice/speech` へ送り、届いた順に再生する。サーバーは Markdown・コード・出典番号を読み上げ用に直してから Cloud Text-to-Speech（声は先生ごと、下記）で WAV（LINEAR16 24kHz）にする。**MP3（約 32kbps）は Bluetooth イヤホンで再圧縮されて雑音が目立った**ため非圧縮にし、Chirp3-HD はピークが振り切れて音割れするので `TTS_VOLUME_GAIN_DB`（既定 -4）で下げている（実測）。
+- 読み上げ: web が返答を文の区切り（。！？ 改行。コードブロックの途中では区切らない）ごとに `POST /api/voice/speech/stream` へ送り、届いた分から Web Audio で継ぎ目なく再生する（ヘッダーなし 16bit PCM 24kHz）。サーバーは Markdown・コード・出典番号を読み上げ用に直してから Gemini の読み上げモデル（`gemini-3.8-flash-lite-tts`、`AI_MODEL_TTS`、global、REST を直接呼ぶ）で声にする。**声は拡張ボイスライブラリの日本語（東京）の声 `ja-jp-…` を使う。以前の Chirp3-HD の声（Kore・Leda など）は元が英語（米国）の声で、抑揚が不自然だった（2026-12-22 に変更）**。圧縮（MP3）は Bluetooth イヤホンで雑音が目立つので使わない。音量は `TTS_VOLUME_GAIN_DB`（既定 -4）で下げる。`/api/voice/speech`（WAV をまとめて返す）は古い画面のために残している
 - キャラクター: このサービス用に画像生成（Vertex AI の `gemini-3.1-flash-image`、アニメ調）で作ったオリジナルのイラスト。`apps/web/public/characters/<先生の id>/<表情>.webp`（背景は透明、696×864）。表情は neutral / explain / think / praise / encourage の 5 種類で、`web/src/lib/mood.ts` が会話の状態と返答の書き出しから選ぶ（見た目だけ。評価には関係しない）。**絵の美しさ・楽しさを優先し、まばたき・口パクは優先度を下げて外した（2026-12-22 決定）**
 - web の Tailwind CSS は、`globals.css` の `@import "tailwindcss"` と `next.config.ts` の `turbopack.rules`（`@tailwindcss/turbopack`）の両方が必要。どちらかが欠けると、ビルドは通るのに全画面のスタイルが効かない（2026-12-18〜22 に実際に起きていた）
-- 先生の選択: 先生（`persona/Personas`。アオイ・ヒナ・シズク）ごとに声（Chirp3-HD）・話す速さ・口調、web の `character.tsx` で見た目を持つ（id で対応）。**変わるのは声・見た目・口調だけで、教える内容・ルーブリック・採点は同じ**（正式な評価のため）。口調の指示に教え方（進め方・詰め込み具合など）を書くと返答の中身が変わる（シズクで相談の返答から具体的な問いかけが消えた。実測）。選択は `app_user.persona`（`PUT /api/me/persona`）、返答した先生は `conversation_turn.persona` に残す。読み上げは `POST /api/voice/speech` の `persona` で声を選ぶ（試し聞きにも使う）。口調を変えたら `EVAL_PERSONA=<id>` で先生ごとに `/evals` の tutorReply を実行する
+- 先生の選択: 先生（`persona/Personas`。女性: アオイ・ヒナ・シズク、男性: レン・ソウタ・イツキ）ごとに声（日本語の声の ID）・口調、web の `character.tsx` で見た目を持つ（id で対応）。**変わるのは声・見た目・口調だけで、教える内容・ルーブリック・採点は同じ**（正式な評価のため）。口調の指示に教え方（進め方・詰め込み具合など）を書くと返答の中身が変わる（シズクで相談の返答から具体的な問いかけが消えた。実測）。選択は `app_user.persona`（`PUT /api/me/persona`）、返答した先生は `conversation_turn.persona` に残す。読み上げは `POST /api/voice/speech` の `persona` で声を選ぶ（試し聞きにも使う）。口調を変えたら `EVAL_PERSONA=<id>` で先生ごとに `/evals` の tutorReply を実行する
 - 音声入力: web が録音を 16kHz モノラル 16bit PCM WAV に変換して `POST /api/voice/transcription` へ送り、Gemini（用途 `TRANSCRIBE`、既定 LIGHT）で書き起こして入力欄に入れる（自動では送信しない）。直前の先生の発言を用語の手がかりに渡す。**無音を渡すとモデルが話していない文を作る**（実測）ので、サーバーで音量を測り（`WavAudio`）小さすぎる音声はモデルに渡さない
-- 会話モード: ブラウザがマイクの音量で話し始め（0.15 秒）・話し終わり（0.9 秒の無音）を見分け、発話ごとに書き起こして自動で送る。**先生の読み上げ中は既定で聞かない**（スピーカーだと先生の声を拾い、割り込みと誤って読み上げを止め、その断片を発言として送った。実測）。割り込みは「割り込み可（イヤホン）」を選んだときだけ（判定を厳しくする）。返答の生成中・書き起こし中は聞かず、聞き始めの 0.7 秒は残響として無視する。単元の学習中は短い発話の「次に進みます」「評価してください」をボタンと同じ操作にする。サーバー側の保存・評価の根拠・資料検索は通常の発言と同じ。返答だけは、要求の `voice: true` で `TutorChatService.VOICE_NOTE`（2〜4 文・話し言葉・問いかけ 1 つ）を足す。短くしすぎると具体例や選択肢が落ちる（実測）。変えたら `EVAL_VOICE=true` で先生ごとに tutorReply を実行する
-- 読み上げの読み間違いは `SpeechText.READINGS` でかなに読み替える（実際の音声で確かめた語だけ。例: 一行・値・空の配列）。Chirp3-HD のストリーミング API は最初の音が約 0.2 秒と速いが、音量を下げられず音割れする（12 文中 2 文。実測）ので使わず、web が最初の 1 文だけを先に切り出して送る
+- 会話モード: ブラウザがマイクの音量で話し始め（0.15 秒）・話し終わり（0.9 秒の無音）を見分け、発話ごとに書き起こして自動で送る。待ち時間を縮めるため、0.5 秒の無音で書き起こしを先に始め、0.9 秒まで静かならその結果を使い、話が続けば捨てる（約 0.4 秒短縮。実測）。話しながら書き起こす Speech-to-Text は用語の聞き間違いが多く（用語の正解率は今の Gemini 95%、Chirp 3 67%、long 37%）、採点の根拠になる発言が崩れるので使わない。**先生の読み上げ中は既定で聞かない**（スピーカーだと先生の声を拾い、割り込みと誤って読み上げを止め、その断片を発言として送った。実測）。割り込みは「割り込み可（イヤホン）」を選んだときだけ（判定を厳しくする）。返答の生成中・書き起こし中は聞かず、聞き始めの 0.7 秒は残響として無視する。単元の学習中は短い発話の「次に進みます」「評価してください」をボタンと同じ操作にする。サーバー側の保存・評価の根拠・資料検索は通常の発言と同じ。返答だけは、要求の `voice: true` で `TutorChatService.VOICE_NOTE`（2〜4 文・話し言葉・問いかけ 1 つ）を足す。短くしすぎると具体例や選択肢が落ちる（実測）。変えたら `EVAL_VOICE=true` で先生ごとに tutorReply を実行する
+- 読み上げの読み間違いは `SpeechText.READINGS` でかなに読み替える（実際の音声で確かめた語だけ。例: 一行・値・空の配列）。最初の 1 文は web が先に切り出して送る
 - 実 LLM を呼ぶテストは `*LiveTests` で、`RUN_LLM_TESTS=true` のときだけ動く（課金されるため）
 - Hikari のプールは 5、Cloud Run の max-instances は 2（VM の DB 接続数を抑える）
 
@@ -144,7 +144,7 @@ cd apps/web && npm run dev
    - ~~キャラクター表示と返答の読み上げ（TTS）~~ 済（表情 5 種類のイラスト。`web/src/app/character.tsx`、`web/src/lib/speaker.ts`、`voice/`）
    - ~~音声入力（STT）~~ 済（`web/src/lib/recorder.ts`、`voice/Transcriber`）
    - ~~会話モード（ボタンを押さずに声だけで会話）~~ 済（`web/src/lib/listener.ts`）
-   - ~~先生の選択（声・見た目・口調。Chirp3-HD の 3 人）~~ 済（`persona/`、V8）。VOICEVOX などアニメ調の TTS は後で検討
+   - ~~先生の選択（声・見た目・口調。女性 3 人・男性 3 人）~~ 済（`persona/`、V8）。VOICEVOX などアニメ調の TTS は後で検討
    - 口頭試問（リアルタイム型。Gemini Live API など。今の会話モードは 1 往復 4〜5 秒）
 5. フェーズ 5: Web 検索、画像生成のキャッシュ共有、コスト最適化、Live2D/VRM
 6. フェーズ 6: 運用（コスト監視、利用上限、プロンプト A/B）
