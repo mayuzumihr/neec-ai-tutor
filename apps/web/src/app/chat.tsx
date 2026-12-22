@@ -162,9 +162,12 @@ export default function Chat({
   // 会話モード: 話し始め・話し終わりを音量で見分け、書き起こして自動で送る。先生が話し終えたらまた聞く。
   const listenerRef = useRef<VoiceActivityListener | null>(null);
   const [convOn, setConvOn] = useState(false);
-  // 同時に話すモード（試作）: 先生の読み上げ中も聞く。話し声らしい音がしたら声を小さくし、書き起こして、
+  // 同時に話すモード: 先生の読み上げ中も聞く。話し声らしい音がしたら声を小さくし、書き起こして、
   // 先生の声の拾いや相づちなら続け、学習者の発言なら止めて答える。既定はオフ
   const [bargeIn, setBargeIn] = useState(false);
+  // 確認の段階の答えは成績の根拠になる。同時に話すと、先生の言葉と同じ答えが消えたり欠けたりするので、交互に話す
+  const inCheck = current?.stage === "CHECK";
+  const duplex = bargeIn && !inCheck;
   function toggleBargeIn() {
     setBargeIn((on) => {
       localStorage.setItem("tutor.bargeIn", on ? "off" : "on");
@@ -344,12 +347,12 @@ export default function Chat({
       convPhase === "transcribing" || (sending && !speaking)
         ? "paused"
         : speaking
-          ? bargeIn
+          ? duplex
             ? "speaking"
             : "paused"
           : "listening",
     );
-  }, [convPhase, sending, speaking, bargeIn, convOn]);
+  }, [convPhase, sending, speaking, duplex, convOn]);
   useEffect(() => {
     if (sending || !pendingRef.current) return;
     const text = pendingRef.current;
@@ -373,7 +376,7 @@ export default function Chat({
       : convPhase === "transcribing"
         ? "聞き取っています…"
         : speaking
-          ? bargeIn
+          ? duplex
             ? "話しています（話しかけると止まります）"
             : "話しています（話し終わったら聞きます）"
           : sending
@@ -768,13 +771,21 @@ export default function Chat({
           {convOn && (
             <label
               className="order-last flex w-full shrink-0 items-center gap-1 text-xs text-gray-600 sm:order-none sm:w-auto"
-              title="先生が話している途中でも聞いています。話しかけると止まって答え、「うん」などの相づちでは止まりません。うまくいかないときは、イヤホンを使ってください"
+              title={
+                inCheck
+                  ? "確認の段階では、答えが欠けないように、先生が話し終わってから聞きます"
+                  : "先生が話している途中でも聞いています。話しかけると止まって答え、「うん」などの相づちでは止まりません。うまくいかないときは、イヤホンを使ってください"
+              }
             >
-              <input type="checkbox" checked={bargeIn} onChange={toggleBargeIn} />
+              <input type="checkbox" checked={duplex} disabled={inCheck} onChange={toggleBargeIn} />
               <span>
                 同時に話す
-                <br className="hidden sm:inline" />
-                （試作）
+                {inCheck && (
+                  <>
+                    <br className="hidden sm:inline" />
+                    （確認中はオフ）
+                  </>
+                )}
               </span>
             </label>
           )}
