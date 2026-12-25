@@ -17,6 +17,11 @@ export const CUTS = [
   "bust-praise",
   "bust-encourage",
   "bust-surprise",
+  // 返答を待つ間だけに使う
+  "stand-note",
+  "stand-recall",
+  "bust-think",
+  "bust-ponder",
 ] as const;
 export type Cut = (typeof CUTS)[number];
 
@@ -93,9 +98,19 @@ export function cutOf(text: string, turn: number, page: number, check: boolean):
   return (["stand-explain", "stand-point", "bust-explain"] as const)[n % 3];
 }
 
+/** 返答を待つ間の絵。確認の段階でも使うので、正誤の反応に見えるものは入れない */
+const WAITING = ["stand-think", "bust-think", "stand-note", "bust-ponder", "stand-recall"] as const satisfies readonly Cut[];
+
+/** 待っている間の絵を選ぶ。返答ごとに違う絵から始め、step（待ちが長いと増える）で次へ替える */
+export function waitingCut(turn: number, step: number): Cut {
+  // 1 往復で turn は 2 増える。種類の数（5）と互いに素なので、続けて同じ絵から始まらない
+  return WAITING[(turn + step) % WAITING.length];
+}
+
 /** 小窓に出す顔。立ち絵の絵を、近い表情のバストアップに置き換える */
 export function faceOf(cut: Cut): Cut {
   if (cut === "stand-point") return "bust-explain";
-  if (cut === "stand-think") return "bust-serious";
+  if (cut === "stand-think" || cut === "stand-recall") return "bust-think";
+  if (cut === "stand-note") return "bust-ponder";
   return cut.replace("stand-", "bust-") as Cut;
 }

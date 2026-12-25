@@ -2,7 +2,7 @@
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { figureId, figuresOf, KIND_NAMES } from "@/lib/figures";
-import { CUTS, type Cut, cutOf, faceOf, pageAt, paginate } from "@/lib/scene";
+import { CUTS, type Cut, cutOf, faceOf, pageAt, paginate, waitingCut } from "@/lib/scene";
 import { backgroundImage, loadStageSettings, saveStageSettings, type StageSettings } from "@/lib/stage-settings";
 import type { Turn } from "./chat";
 import ConversationLog from "./conversation-log";
@@ -10,6 +10,7 @@ import FigureBoard from "./figure-board";
 import MathText from "./math-text";
 import StageSettingsPanel from "./stage-settings-panel";
 
+const WAITING_CUT_MS = 3500; // 返答を待つ間、この時間ごとに絵を替える
 const GREETING = "学びたいことや、分からないことを話しかけてください。";
 
 /**
@@ -171,10 +172,22 @@ export default function NovelStage({
     return () => window.removeEventListener("keydown", onKey);
   }, [logOpen, settingsOpen, onLogOpenChange]);
 
+  // 返答・評価を待つ間は、考える・メモを取るなどの絵を順に見せる
+  const thinking = !hearing && (busyNote !== null || waiting);
+  const [waitStep, setWaitStep] = useState(0);
+  useEffect(() => {
+    if (!thinking) return;
+    const timer = setInterval(() => setWaitStep((n) => n + 1), WAITING_CUT_MS);
+    return () => {
+      clearInterval(timer);
+      setWaitStep(0);
+    };
+  }, [thinking]);
+
   const cut: Cut = hearing
     ? "bust-neutral"
-    : busyNote || waiting
-      ? "stand-think"
+    : thinking
+      ? waitingCut(turns.length, waitStep)
       : (evalCut ?? (page ? cutOf(page.kind === "text" ? page.text : "", turns.length, pageIndex, check) : "stand-neutral"));
 
   // スマホでは絵文字・記号だけにして、指で押せる大きさにする
