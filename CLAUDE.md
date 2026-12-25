@@ -74,6 +74,16 @@ cd apps/web && npm run dev
 - web: **rewrites の中継先はビルド時に固定される**ため、ワークフローで core-api の URL を取得して `--build-arg CORE_API_URL` で渡している
 - ログ: `gcloud run services logs read core-api --region=asia-northeast1 --limit=50`
 
+## 画面
+
+| パス | 内容 |
+|---|---|
+| `/` | ログインと、クラス・教員向け機能のメニュー。項目は `web/src/app/page.tsx` の `CLASSES`（学生向け）・`TEACHER_MENU`（教員にだけ表示）に足す |
+| `/free-talk` | クラス「フリートーク」（自由な対話と、自分の資料での学習。部品は `web/src/app/chat.tsx` ほか） |
+| `/teacher` | 成績管理（教員） |
+
+学生向けと教員向けの機能は分けていく（2026-12-25〜）。ログイン中の利用者は `lib/use-me.ts` で読み、未ログインならトップへ戻す（ログインの入口はトップだけ）。
+
 ## 守ること・ハマりどころ
 
 - **秘密情報をリポジトリに置かない。** OAuth の JSON やメモを置いて push 保護に止められた / 漏えいしてクライアントを作り直した経緯がある。`.env*`・`client_secret*` は gitignore 済み。値は `.env`（ローカル）と Secret Manager（クラウド）にだけ置く

@@ -137,7 +137,11 @@ export default function Chat({
       : evalMood && evalMood.id === currentId && evalMood.turns === turns.length
         ? evalMood.mood
         : (replyMood ?? (streaming || speaking ? "explain" : "neutral"));
-  useEffect(() => () => speakerRef.current?.stop(), []);
+  // 画面を離れたら読み上げを終える。受信中の返答の続きが後から届いても、声にしない
+  useEffect(() => {
+    speakerRef.current?.reopen();
+    return () => speakerRef.current?.close();
+  }, []);
 
   // 音声入力: 録音 → 書き起こし → 入力欄へ（送信は学習者が確かめてから）
   const MAX_RECORD_SECONDS = 60;

@@ -96,7 +96,7 @@ export default function TeacherPage() {
   if (!allowed)
     return (
       <main className="p-8">
-        この画面は教員だけが使えます。<Link href="/" className="text-blue-600 underline">戻る</Link>
+        この画面は教員だけが使えます。<Link href="/" className="text-blue-600 underline">トップへ</Link>
       </main>
     );
 
@@ -115,7 +115,7 @@ export default function TeacherPage() {
           <a href="/api/teacher/grades.csv" className="rounded-md border border-gray-300 px-3 py-2 hover:bg-gray-50 lg:py-1">
             <span className="hidden sm:inline">全評価を </span>CSV<span className="hidden sm:inline"> で出力</span>
           </a>
-          <Link href="/" className="text-blue-600 underline">学習画面へ</Link>
+          <Link href="/" className="text-blue-600 underline">トップへ</Link>
         </span>
       </header>
       <div className="flex min-h-0 flex-1">

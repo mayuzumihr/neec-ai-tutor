@@ -35,6 +35,7 @@ export class Speaker {
   private text = "";
   private spoken = 0;
   private muted = false;
+  private closed = false;
   private fillers = new Map<string, AudioBuffer>();
   private lastFiller = "";
   private soft: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
@@ -200,6 +201,20 @@ export class Speaker {
     this.enqueue(text, -1, persona);
   }
 
+  /** 画面を離れた。止めて、この後に届いた分も読まない */
+  close() {
+    this.closed = true;
+    this.stop();
+    void this.ctx?.close();
+    this.ctx = null;
+    this.out = null;
+  }
+
+  /** 同じ画面に戻った（開発時の再読み込みなど）。音は次の unlock から出る */
+  reopen() {
+    this.closed = false;
+  }
+
   stop() {
     this.generation++;
     this.duck(false);
@@ -242,6 +257,7 @@ export class Speaker {
 
   /** from は返答の中での位置。返答ではない文は -1 */
   private enqueue(text: string, from: number, persona = this.persona) {
+    if (this.closed) return;
     const generation = this.generation;
     // 取得は先に始めておき、再生は送った順に行う
     this.queue.push({
